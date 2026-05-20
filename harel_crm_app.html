@@ -782,6 +782,22 @@ const DP = {
 <div id="modal-container"></div>
 
 <script>
+// ─── Utils ───────────────────────────────────────────────────────────────────
+let _toastTimer = null;
+function showToast(msg) {
+  let el = document.getElementById('crm-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'crm-toast';
+    el.style.cssText = 'position:fixed;bottom:32px;left:50%;transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 24px;font-size:10px;font-weight:400;letter-spacing:2px;text-transform:uppercase;z-index:9999;transition:opacity 0.3s;pointer-events:none';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = '1';
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 3000);
+}
+
 // ─── Config ───────────────────────────────────────────────────────────────
 const DB_PROJECTS = '462d1169d9814c3a806c843f53703942';
 const DB_SUMMARIES = 'd0ed6a5c037849b3ab7567a4935fe4bb'; // PERMANENT — do not change
@@ -1319,42 +1335,10 @@ async function loadSummaries() {
       };
     });
     renderSummaries();
+
     return;
-    // OLD CODE BELOW — kept for reference
-    const pages = await queryDB(DB_SUMMARIES, null,
-      [{ property: 'תאריך צילום', direction: 'descending' }]);
-    summaries = pages.map(page => {
-      const props = page.properties || {};
-      const gt = (p, type) => {
-        if (!p) return '';
-        if (type==='text') return (p.rich_text||[]).map(t=>t.plain_text).join('');
-        if (type==='select') return p.select?.name||'';
-        if (type==='date') return p.date?.start||'';
-        return '';
-      };
-      return {
-        id: page.id,
-        'שם פרויקט': (props['שם פרויקט']?.title||[]).map(t=>t.plain_text).join(''),
-        'לקוח': (props['לקוח']?.relation||[]).map(r=>normalizeId(r.id||'')),
-        'תאריך צילום': gt(props['תאריך צילום'],'date'),
-        'סקטור': gt(props['סקטור'],'select'),
-        'קטגוריה': gt(props['קטגוריה'],'text'),
-        'סיור לוקיישן': gt(props['סיור לוקיישן'],'text'),
-        'הערכות לצילומים': gt(props['הערכות לצילומים'],'text'),
-        'צילומים': gt(props['צילומים'],'text'),
-        'עריכה': gt(props['עריכה'],'text'),
-        'סיכום': gt(props['סיכום'],'text'),
-      };
-    });
-    // Populate category filter
-    const cats = [...new Set(summaries.map(s=>s['קטגוריה']).filter(Boolean))].sort();
-    const catSel = document.getElementById('sum-category');
-    if (catSel) {
-      catSel.innerHTML = '<option value="">כל הקטגוריות</option>' + cats.map(c=>`<option value="${c}">${c}</option>`).join('');
-    }
-    renderSummaries();
   } catch(e) {
-    document.getElementById('summaries-list').innerHTML = '<div class="loading" style="color:var(--red)">שגיאה: ' + e.message + '</div>';
+    document.getElementById('summaries-list').innerHTML = '<div class="notice" style="color:var(--red)">שגיאה בטעינת סיכומים: ' + e.message + '</div>';
   }
 }
 
@@ -1439,29 +1423,34 @@ function renderCalendar() {
       <div style="display:grid;grid-template-columns:repeat(7,1fr)">`;
 
   let dayCount = 0;
+  let weekNum = 0;
   // Empty cells before first day
   for (let i = 0; i < startDow; i++) {
-    html += `<div style="min-height:70px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--surface2)"></div>`;
+    html += `<div style="min-height:80px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:#f5f5f4"></div>`;
     dayCount++;
   }
+  if (startDow > 0) weekNum = 1;
 
   const todayStr = new Date().toISOString().split('T')[0];
   for (let d = 1; d <= lastDay.getDate(); d++) {
     const dateStr = `${state.year}-${String(state.month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
     const dayProjects = monthProjects.filter(p => p['date:מועד צילום:start'] === dateStr);
     const isToday = dateStr === todayStr;
+    const weekBg = isToday ? '#e8eef5' : (weekNum % 2 === 0 ? '#ffffff' : '#f4f4f3');
 
-    html += `<div style="min-height:70px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:4px;${isToday?'background:var(--blue-bg)':''}">
+    html += `<div style="min-height:80px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);padding:5px;background:${weekBg}">
       <div style="font-size:12px;font-weight:${isToday?'700':'400'};color:${isToday?'var(--blue)':'var(--text2)'};margin-bottom:3px">${d}</div>
       ${dayProjects.map(p=>`
         <div onclick="openProject('${p.id}')" style="font-size:10px;font-weight:600;background:var(--text);color:var(--bg);padding:2px 5px;margin-bottom:2px;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis" title="${p['שם פרויקט']||''}">${p['שם פרויקט']||'—'}</div>`).join('')}
     </div>`;
     dayCount++;
+    if (dayCount % 7 === 0) weekNum++;
   }
 
   // Fill remaining cells
   while (dayCount % 7 !== 0) {
-    html += `<div style="min-height:70px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--surface2)"></div>`;
+    const fillBg = weekNum % 2 === 0 ? '#ffffff' : '#f4f4f3';
+    html += `<div style="min-height:80px;border-right:1px solid var(--border);border-bottom:1px solid var(--border);background:${fillBg}"></div>`;
     dayCount++;
   }
 
@@ -1885,7 +1874,7 @@ async function openProject(id) {
             <div class="label">מקור פנייה</div>
             <select onchange="updateProp('${id}','מקור פנייה',this.value)" style="width:100%;padding:6px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:var(--font);background:transparent;color:var(--text)">
               <option value="">בחר...</option>
-              ${['המלצה','לקוח חוזר','פנייה יזומה על ידי','אינסטגרם','מייל','טלפון','אחר'].map(s=>`<option ${p['מקור פנייה']===s?'selected':''}>${s}</option>`).join('')}
+              ${['פנייה ישירה','המלצה','לקוח חוזר','וואטסאפ','פנייה יזומה על ידי','הפנייה מגל','אינסטגרם','מייל','טלפון','אחר'].map(s=>`<option ${p['מקור פנייה']===s?'selected':''}>${s}</option>`).join('')}
             </select>
             <input type="text" placeholder="פרט מקור פנייה..."
               id="src-other-${id}"
@@ -2481,6 +2470,48 @@ function toggleOtherSource(val, inputId) {
   if (input) input.style.display = val === 'אחר' ? 'block' : 'none';
 }
 
+function checkPassword() {
+  const input = document.getElementById('password-input');
+  if (!input) return;
+  const val = input.value;
+  if (!val) return;
+  const stored = localStorage.getItem('crm_pass_hash');
+  if (!stored) {
+    // First time — set password
+    const hash = btoa(encodeURIComponent(val));
+    localStorage.setItem('crm_pass_hash', hash);
+    sessionStorage.setItem('crm_authed', '1');
+    document.getElementById('password-screen').style.display = 'none';
+    if (token) startApp();
+    else document.getElementById('setup-screen').style.display = 'block';
+  } else {
+    const hash = btoa(encodeURIComponent(val));
+    if (hash !== stored) {
+      alert('סיסמה שגויה');
+      input.value = '';
+      return;
+    }
+    sessionStorage.setItem('crm_authed', '1');
+    document.getElementById('password-screen').style.display = 'none';
+    if (token) startApp();
+    else document.getElementById('setup-screen').style.display = 'block';
+  }
+}
+
+function deleteProject(id) {
+  if (!confirm('למחוק את הפרויקט?')) return;
+  notionAPI('DELETE', '/pages/' + id, null)
+    .then(() => { showToast('✓ פרויקט נמחק'); loadProjects(); closeModal(); })
+    .catch(e => showToast('שגיאה: ' + e.message));
+}
+
+function deleteSupplier(id) {
+  if (!confirm('למחוק את הספק?')) return;
+  notionAPI('DELETE', '/pages/' + id, null)
+    .then(() => { showToast('✓ ספק נמחק'); loadSuppliers(); closeModal(); })
+    .catch(e => showToast('שגיאה: ' + e.message));
+}
+
 function toggleDarkMode() {
   const isDark = document.body.classList.toggle('dark-mode');
   localStorage.setItem('crm_dark', isDark ? '1' : '0');
@@ -2675,9 +2706,12 @@ function openNewProject() {
             </div>
             <div class="field"><label>מקור פנייה</label><select id="nso" onchange="toggleOtherSource(this.value,'nso-other')">
               <option value="">בחר...</option>
+              <option>פנייה ישירה</option>
               <option>המלצה</option>
               <option>לקוח חוזר</option>
+              <option>וואטסאפ</option>
               <option>פנייה יזומה על ידי</option>
+              <option>הפנייה מגל</option>
               <option>אינסטגרם</option>
               <option>מייל</option>
               <option>טלפון</option>
@@ -2848,11 +2882,16 @@ async function saveProject() {
   const src = document.getElementById('nso')?.value;
   const srcOther = document.getElementById('nso-other')?.value.trim();
   const srcFinal = src === 'אחר' ? (srcOther || 'אחר') : src;
-  if (srcFinal && srcFinal !== 'אחר') {
-    props['מקור פנייה'] = { select: { name: srcFinal } };
-  } else if (srcFinal) {
-    props['מקור פנייה'] = { select: { name: 'אחר' } };
-    if (srcOther) props['הערות'] = { rich_text: [{ text: { content: 'מקור פנייה: ' + srcOther } }] };
+  if (srcFinal) {
+    const notionSources = ['פנייה ישירה','המלצה','לקוח חוזר','וואטסאפ','אחר','פנייה יזומה על ידי','הפנייה מגל'];
+    if (notionSources.includes(srcFinal)) {
+      props['מקור פנייה'] = { select: { name: srcFinal } };
+    } else {
+      // אינסטגרם/מייל/טלפון — שמור כ"אחר" + הערה
+      props['מקור פנייה'] = { select: { name: 'אחר' } };
+      const note = 'מקור פנייה: ' + srcFinal + (srcOther ? ' — ' + srcOther : '');
+      props['הערות'] = { rich_text: [{ text: { content: note } }] };
+    }
   }
   const srv = document.getElementById('nsr')?.value; if(srv) props['סוג שירות'] = { select: { name: srv } };
   const scp = document.getElementById('nsc')?.value; if(scp) props['היקף'] = { select: { name: scp } };
@@ -3126,131 +3165,10 @@ async function saveProjectSummary(projectId, projectName, clientName, shootDate,
       closeModal();
     } catch(e2) { showToast('שגיאה: ' + e2.message); }
   }
-  return;
-  // OLD:
-  async function saveProjectSummary_OLD(projectId, projectName, clientName, shootDate, existingId) {
-  const p = projects.find(x=>x.id===projectId)||{};
-  const sector = document.getElementById('sm-sector')?.value || p['סקטור'] || '';
-  const props = {
-    'שם פרויקט': { title: [{ text: { content: projectName } }] },
-    'לקוח': { rich_text: [{ text: { content: clientName } }] },
-  };
-  // Project relation removed — not in summaries DB
-  if (sector) props['סקטור'] = { select: { name: sector } };
-  if (shootDate) props['תאריך צילום'] = { date: { start: shootDate } };
-  const fields = ['סיור לוקיישן','הערכות לצילומים','צילומים','עריכה','סיכום'];
-  fields.forEach(f => {
-    const el = document.getElementById('sm-' + f);
-    const val = el ? (el.innerText || el.textContent || '') : '';
-    props[f] = { rich_text: [{ text: { content: val.trim() } }] };
-  });
-  showToast('שומר סיכום...');
-  try {
-    if (existingId) {
-      await notionAPI('PATCH', '/pages/' + existingId, { properties: props });
-    } else {
-      await notionAPI('POST', '/pages', { parent: { database_id: DB_SUMMARIES }, properties: props });
-    }
-    showToast('✓ סיכום נשמר');
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+
 }
 
-function deleteProject(id) {
-  const p = projects.find(x=>x.id===id)||{};
-  deletePage(id, p['שם פרויקט']||'פרויקט', () => { loadProjects(); });
-}
 
-function deleteSupplier(id) {
-  const s = suppliers.find(x=>x.id===id)||{};
-  deletePage(id, s['שם ספק']||'ספק', () => { loadSuppliers(); });
-}
-
-// ─── Toast ────────────────────────────────────────────────────────────────
-function showToast(msg) {
-  const t = document.createElement('div');
-  t.className = 'toast';
-  t.textContent = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 2500);
-}
-
-// ─── Init ─────────────────────────────────────────────────────────────────
-// ─── Password ────────────────────────────────────────────────────────────
-// Password is hashed — change PASS_HASH to set a new password
-// Current password: set on first run
-const PASS_HASH = localStorage.getItem('crm_pass_hash') || '';
-
-function hashString(str) {
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) {
-    const char = str.charCodeAt(i);
-    hash = ((hash << 5) - hash) + char;
-    hash = hash & hash;
-  }
-  return hash.toString(36);
-}
-
-function checkPassword() {
-  const input = document.getElementById('pwd-input')?.value;
-  const stored = localStorage.getItem('crm_pass_hash');
-  if (!stored) {
-    // First time — set password
-    if (!input || input.length < 4) { 
-      document.getElementById('pwd-error').textContent = 'סיסמה חייבת להיות לפחות 4 תווים';
-      document.getElementById('pwd-error').style.display = 'block';
-      return; 
-    }
-    localStorage.setItem('crm_pass_hash', hashString(input));
-    document.getElementById('pwd-error').style.display = 'none';
-    afterPasswordOk();
-    return;
-  }
-  if (hashString(input) === stored) {
-    document.getElementById('pwd-error').style.display = 'none';
-    afterPasswordOk();
-  } else {
-    document.getElementById('pwd-error').textContent = 'סיסמה שגויה';
-    document.getElementById('pwd-error').style.display = 'block';
-    document.getElementById('pwd-input').value = '';
-  }
-}
-
-function afterPasswordOk() {
-  sessionStorage.setItem('crm_authed', '1');
-  document.getElementById('password-screen').style.display = 'none';
-  token = localStorage.getItem('notion_token') || '';
-  if (token) {
-    startApp();
-  } else {
-    document.getElementById('setup-screen').style.display = 'block';
-  }
-}
-
-// Init
-token = localStorage.getItem('notion_token') || '';
-const passOk = localStorage.getItem('crm_pass_hash') && 
-               sessionStorage.getItem('crm_authed') === '1';
-
-if (passOk) {
-  if (token) startApp();
-  else document.getElementById('setup-screen').style.display = 'block';
-} else {
-  const screen = document.getElementById('password-screen');
-  screen.style.display = 'block';
-  if (!localStorage.getItem('crm_pass_hash')) {
-    document.querySelector('#password-screen .setup-subtitle').textContent = 
-      'כניסה ראשונה — בחר סיסמה שתשמש לכל הכניסות הבאות.';
-  }
-}
-
-// Auto-refresh every 60 seconds
-setInterval(() => {
-  if (token && !document.getElementById('modal-container').innerHTML) {
-    loadProjects();
-  }
-}, 60000);
-
-// Auto followup check — runs once on load
 async function autoUpdateStatuses() {
   const today = new Date().toISOString().split('T')[0];
   const toUpdate = projects.filter(p => {
