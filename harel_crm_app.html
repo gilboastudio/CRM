@@ -894,6 +894,12 @@ function parseProject(page) {
     'הסכם זכויות': propText(page,'הסכם זכויות'),
     'חשבונית הוצאה': propText(page,'חשבונית הוצאה'),
     'ספקים': propText(page,'ספקים'),
+    'סיכום פרויקט': propText(page,'סיכום פרויקט') || propText(page,'הערות')||'',
+    'sum:סיור לוקיישן': propText(page,'sum:סיור לוקיישן'),
+    'sum:הערכות לצילומים': propText(page,'sum:הערכות לצילומים'),
+    'sum:צילומים': propText(page,'sum:צילומים'),
+    'sum:עריכה': propText(page,'sum:עריכה'),
+    'sum:סיכום': propText(page,'sum:סיכום'),
   };
 }
 
@@ -1291,8 +1297,30 @@ async function ensureSummariesDB() {
 
 async function loadSummaries() {
   document.getElementById('summaries-list').innerHTML = '<div class="loading">טוען סיכומים...</div>';
-  if (!await ensureSummariesDB()) return;
   try {
+    // Load from projects DB — no separate DB needed
+    if (!projects.length) await loadProjects();
+    summaries = projects.filter(p => p['date:מועד צילום:start']).map(p => {
+      // Parse summary JSON from סיכום פרויקט field
+      let sumData = {};
+      try { sumData = JSON.parse(p['סיכום פרויקט'] || '{}'); } catch(e) {}
+      return {
+        id: p.id,
+        'שם פרויקט': p['שם פרויקט'] || '',
+        'לקוח': p['לקוח-שם'] || '',
+        'סקטור': p['סקטור'] || '',
+        'קטגוריה': p['קטגוריה'] || '',
+        'תאריך צילום': p['date:מועד צילום:start'] || '',
+        'סיור לוקיישן': sumData['סיור לוקיישן'] || '',
+        'הערכות לצילומים': sumData['הערכות לצילומים'] || '',
+        'צילומים': sumData['צילומים'] || '',
+        'עריכה': sumData['עריכה'] || '',
+        'סיכום': sumData['סיכום'] || '',
+      };
+    });
+    renderSummaries();
+    return;
+    // OLD CODE BELOW — kept for reference
     const pages = await queryDB(DB_SUMMARIES, null,
       [{ property: 'תאריך צילום', direction: 'descending' }]);
     summaries = pages.map(page => {
@@ -2817,8 +2845,15 @@ async function saveProject() {
     'סטטוס': { status: { name: selectedStatus } },
     'סטטוס עסקי': { select: { name: selectedBiz } },
   };
-  const src = document.getElementById('nso')?.value; const srcFinal = src === 'אחר' ? (document.getElementById('nso-other')?.value.trim() || 'אחר') : src;
-  if(srcFinal) props['מקור פנייה'] = { select: { name: srcFinal } };
+  const src = document.getElementById('nso')?.value;
+  const srcOther = document.getElementById('nso-other')?.value.trim();
+  const srcFinal = src === 'אחר' ? (srcOther || 'אחר') : src;
+  if (srcFinal && srcFinal !== 'אחר') {
+    props['מקור פנייה'] = { select: { name: srcFinal } };
+  } else if (srcFinal) {
+    props['מקור פנייה'] = { select: { name: 'אחר' } };
+    if (srcOther) props['הערות'] = { rich_text: [{ text: { content: 'מקור פנייה: ' + srcOther } }] };
+  }
   const srv = document.getElementById('nsr')?.value; if(srv) props['סוג שירות'] = { select: { name: srv } };
   const scp = document.getElementById('nsc')?.value; if(scp) props['היקף'] = { select: { name: scp } };
   const sect = document.getElementById('nsect')?.value; if(sect) props['סקטור'] = { select: { name: sect } };
@@ -3060,6 +3095,40 @@ async function deletePage(id, name, onSuccess) {
 // smFormat/smColor replaced by execCommand on contenteditable
 
 async function saveProjectSummary(projectId, projectName, clientName, shootDate, existingId) {
+  const fields = ['סיור לוקיישן','הערכות לצילומים','צילומים','עריכה','סיכום'];
+  const sumData = {};
+  fields.forEach(f => {
+    const el = document.getElementById('sm-' + f);
+    sumData[f] = el ? (el.innerText || el.textContent || '').trim() : '';
+  });
+  showToast('שומר סיכום...');
+  try {
+    await notionAPI('PATCH', '/pages/' + projectId, {
+      properties: {
+        'סיכום פרויקט': { rich_text: [{ text: { content: JSON.stringify(sumData) } }] }
+      }
+    });
+    const p = projects.find(x => x.id === projectId);
+    if (p) p['סיכום פרויקט'] = JSON.stringify(sumData);
+    showToast('✓ סיכום נשמר');
+    loadSummaries();
+    closeModal();
+  } catch(e) {
+    // If field doesn't exist, save to הערות instead
+    try {
+      await notionAPI('PATCH', '/pages/' + projectId, {
+        properties: { 'הערות': { rich_text: [{ text: { content: '[סיכום] ' + JSON.stringify(sumData) } }] } }
+      });
+      const p = projects.find(x => x.id === projectId);
+      if (p) p['סיכום פרויקט'] = JSON.stringify(sumData);
+      showToast('✓ סיכום נשמר');
+      loadSummaries();
+      closeModal();
+    } catch(e2) { showToast('שגיאה: ' + e2.message); }
+  }
+  return;
+  // OLD:
+  async function saveProjectSummary_OLD(projectId, projectName, clientName, shootDate, existingId) {
   const p = projects.find(x=>x.id===projectId)||{};
   const sector = document.getElementById('sm-sector')?.value || p['סקטור'] || '';
   const props = {
