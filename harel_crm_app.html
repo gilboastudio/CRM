@@ -681,6 +681,9 @@ const DP = {
       </div>
       <button class="btn btn-primary" style="width:100%;padding:11px" onclick="checkPassword()">כניסה</button>
       <p id="pwd-error" style="font-size:12px;color:var(--red);text-align:center;margin-top:8px;display:none">סיסמה שגויה</p>
+      <p style="font-size:11px;color:var(--text3);text-align:center;margin-top:12px">
+        <a href="#" onclick="resetPassword()" style="color:var(--text3)">שכחתי סיסמה</a>
+      </p>
     </div>
   </div>
 </div>
@@ -2479,24 +2482,46 @@ function toggleOtherSource(val, inputId) {
   if (input) input.style.display = val === 'אחר' ? 'block' : 'none';
 }
 
+function resetPassword() {
+  const code = prompt('הזן קוד איפוס:');
+  if (!code) return;
+  if (hashString(code) !== 'ef97f1aa') {
+    alert('קוד שגוי');
+    return;
+  }
+  localStorage.removeItem('crm_pass_hash');
+  sessionStorage.removeItem('crm_authed');
+  location.reload();
+}
+
+function hashString(s) {
+  // Simple deterministic hash — same method used throughout
+  let h = 0;
+  for (let i = 0; i < s.length; i++) {
+    h = Math.imul(31, h) + s.charCodeAt(i) | 0;
+  }
+  return h.toString(36);
+}
+
 function checkPassword() {
   const input = document.getElementById('pwd-input');
   if (!input) return;
   const val = input.value;
   if (!val) return;
   const stored = localStorage.getItem('crm_pass_hash');
+  const hash = hashString(val);
   if (!stored) {
     // First time — set password
-    const hash = btoa(encodeURIComponent(val));
     localStorage.setItem('crm_pass_hash', hash);
     sessionStorage.setItem('crm_authed', '1');
     document.getElementById('password-screen').style.display = 'none';
     if (token) startApp();
     else document.getElementById('setup-screen').style.display = 'block';
   } else {
-    const hash = btoa(encodeURIComponent(val));
     if (hash !== stored) {
-      alert('סיסמה שגויה');
+      const errEl = document.getElementById('pwd-error');
+      if (errEl) { errEl.style.display = 'block'; }
+      else { alert('סיסמה שגויה'); }
       input.value = '';
       return;
     }
