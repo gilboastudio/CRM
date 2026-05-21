@@ -2991,10 +2991,17 @@ async function updateProp(id, field, value) {
   if (field === 'סטטוס') props[field] = { status: { name: value } };
   else if (field === 'סטטוס עסקי') props[field] = { select: { name: value } };
   else props[field] = { select: { name: value } };
+  // כשסטטוס תפעולי → Done, עדכן גם סטטוס עסקי → נסגר
+  if (field === 'סטטוס' && value === 'Done') {
+    props['סטטוס עסקי'] = { select: { name: 'נסגר' } };
+  }
   try {
     await notionAPI('PATCH', '/pages/' + id, { properties: props });
     const p = projects.find(x=>x.id===id);
-    if (p) p[field] = value;
+    if (p) {
+      p[field] = value;
+      if (field === 'סטטוס' && value === 'Done') p['סטטוס עסקי'] = 'נסגר';
+    }
     renderProjects(); renderStats();
     showToast('✓ עודכן');
   } catch(e) { showToast('שגיאה: ' + e.message); }
