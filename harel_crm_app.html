@@ -1940,10 +1940,11 @@ async function openProject(id) {
           ${suppliersHtml}
           <div class="row2">
             <div class="field"><label>שם ספק</label><input id="asn" type="text" placeholder="שם הספק" list="sup-datalist" autocomplete="off"><datalist id="sup-datalist"></datalist></div>
-            <div class="field"><label>מודל</label><select id="asm">
+            <div class="field"><label>מודל</label><select id="asm" onchange="toggleSupplierFields()">
               <option>רכישה לאחר צילומים</option><option>השתתפות בצילומים</option>
             </select></div>
           </div>
+          <div id="purchase-fields">
           <div class="row2">
             <div class="field"><label>חבילה</label>
               <select id="aspk" onchange="autoPrice()">
@@ -2479,7 +2480,7 @@ function toggleOtherSource(val, inputId) {
 }
 
 function checkPassword() {
-  const input = document.getElementById('password-input');
+  const input = document.getElementById('pwd-input');
   if (!input) return;
   const val = input.value;
   if (!val) return;
