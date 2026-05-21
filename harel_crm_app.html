@@ -763,7 +763,15 @@ const DP = {
         <div class="filter-bar">
           <select class="filter-select" id="sum-sector" onchange="renderSummaries()">
             <option value="">כל הסקטורים</option>
-            ${SECTORS.map(s=>`<option value="${s}">${s}</option>`).join('')}
+            <option>מגורים</option>
+            <option>מסחרי</option>
+            <option>ציבורי</option>
+            <option>תעשייתי</option>
+            <option>פרטי</option>
+            <option>מבנה ציבור</option>
+            <option>מבנה חינוך</option>
+            <option>מבנה תעשייה</option>
+            <option>אחר</option>
           </select>
           <select class="filter-select" id="sum-category" onchange="renderSummaries()">
             <option value="">כל הקטגוריות</option>
@@ -3251,6 +3259,26 @@ function showFollowupNotification(items) {
   document.body.appendChild(popup);
   // Auto-close after 10 seconds
   setTimeout(() => { if (popup.parentNode) popup.remove(); }, 10000);
+}
+
+
+// ─── Init ────────────────────────────────────────────────────────────────────
+token = localStorage.getItem('notion_token') || '';
+const passOk = localStorage.getItem('crm_pass_hash') &&
+               sessionStorage.getItem('crm_authed') === '1';
+
+if (passOk) {
+  if (token) startApp();
+  else document.getElementById('setup-screen').style.display = 'block';
+} else {
+  const screen = document.getElementById('password-screen');
+  if (screen) {
+    screen.style.display = 'block';
+    if (!localStorage.getItem('crm_pass_hash')) {
+      const sub = screen.querySelector('.setup-subtitle');
+      if (sub) sub.textContent = 'הגדר סיסמה חדשה';
+    }
+  }
 }
 </script>
 <datalist id="global-clients-datalist"></datalist>
