@@ -1005,19 +1005,25 @@ function normalizeId(id) {
 
 async function loadParticipatingSuppliers() {
   try {
-    const res = await notionAPI('POST', '/databases/' + DB_SUPPLIERS + '/query', {
-      filter: { property: 'מודל', select: { equals: 'השתתפות בצילומים' } },
-      page_size: 100
-    });
+    // טען את כל הספקים — גם משתתפים וגם רוכשים
+    const res = await notionAPI('POST', '/databases/' + DB_SUPPLIERS + '/query', { page_size: 100 });
     const sups = (res.results || []).map(parseSupplier);
     sups.forEach(s => {
       const projectIds = Array.isArray(s['פרויקט']) ? s['פרויקט'] : [];
       projectIds.forEach(pid => {
         const nid = normalizeId(pid);
         const p = projects.find(x => normalizeId(x.id) === nid);
-        if (p && s['שם ספק']) {
+        if (!p) return;
+        // ספק משתתף
+        if (s['מודל'] === 'השתתפות בצילומים' && s['שם ספק']) {
           if (!p['ספקים-משתתפים']) p['ספקים-משתתפים'] = [];
           p['ספקים-משתתפים'].push(s['שם ספק']);
+        }
+        // ספק רוכש — הוסף לסך הכנסות הפרויקט
+        const sale = Number(s['סכום מכירה — רכישה']) || 0;
+        if (sale > 0) {
+          if (!p['הכנסות ספקים']) p['הכנסות ספקים'] = 0;
+          p['הכנסות ספקים'] += sale;
         }
       });
     });
@@ -1192,7 +1198,7 @@ function renderProjects() {
         <div style="display:flex;align-items:baseline;gap:16px">
           ${p['date:מועד צילום:start'] ? `<span style="font-size:13px;font-weight:400;color:${dateColor(p['סטטוס'])}">${p['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}
           ${p['date:מועד צילום:start'] ? `<span style="color:var(--border2);font-weight:300;margin:0 4px">|</span>` : ''}
-          <span class="card-amount">${fmt(p['הכנסה סופית']||p['סכום הצעה'])}</span>
+          <span class="card-amount">${fmt((p['הכנסה סופית']||p['סכום הצעה']||0) + (p['הכנסות ספקים']||0))}${p['הכנסות ספקים'] ? `<span style="font-size:10px;color:var(--text3);margin-right:4px">(+${fmt(p['הכנסות ספקים'])} ספקים)</span>` : ''}</span>
         </div>
       </div>
       <div class="card-meta">
@@ -1535,7 +1541,7 @@ function renderFinance() {
   const tS = suppliers.reduce((s,p)=>s+(Number(p['סכום מכירה — רכישה'])||0),0);
   const paid = suppliers.filter(s=>s['תשלום התקבל']===true).reduce((s,p)=>s+(Number(p['סכום מכירה — רכישה'])||0),0);
   const pending = tS - paid;
-  const tFinal = closedOrActive.reduce((s,p)=>s+(Number(p['הכנסה סופית'])||Number(p['סכום הצעה'])||0),0);
+  const tFinal = closedOrActive.reduce((s,p)=>s+(Number(p['הכנסה סופית'])||Number(p['סכום הצעה'])||0)+(Number(p['הכנסות ספקים'])||0),0);
 
   // Monthly analysis — by shoot date
   const monthlyData = {};
@@ -1846,7 +1852,10 @@ async function openProject(id) {
               <div class="label">סכום הצעה</div>
               <input type="number" value="${p['סכום הצעה']!=null?p['סכום הצעה']:''}" placeholder="הזן סכום" onchange="updateNumber('${id}','סכום הצעה',this.value)" style="width:100%;padding:6px 8px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:inherit;background:var(--surface);color:var(--text)">
             </div>
-            <div class="detail-item"><div class="label">הכנסה סופית</div><div class="value" style="color:var(--green)">${fmt(p['הכנסה סופית']||p['סכום הצעה'])}</div></div>
+            <div class="detail-item"><div class="label">הכנסה סופית</div>
+              <div class="value" style="color:var(--green)">${fmt((p['הכנסה סופית']||p['סכום הצעה']||0) + (p['הכנסות ספקים']||0))}</div>
+              ${p['הכנסות ספקים'] ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">מתוכם ספקים: ${fmt(p['הכנסות ספקים'])}</div>` : ''}
+            </div>
             <div class="detail-item">
             <div class="label">לקוח</div>
             <div id="client-edit-${id}">
