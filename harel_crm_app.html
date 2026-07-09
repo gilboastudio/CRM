@@ -813,13 +813,14 @@ function showToast(msg) {
 const DB_PROJECTS = '462d1169d9814c3a806c843f53703942';
 const DB_SUMMARIES = 'd0ed6a5c037849b3ab7567a4935fe4bb'; // PERMANENT — do not change
 
-const SECTORS = ['פרטי','מבנה ציבור','מבנה חינוך','מבנה תעשייה','מסחרי'];
+const SECTORS = ['פרטי','מבנה ציבור','מבנה חינוך','מבנה תעשייה','מסחרי','אדריכלות נוף'];
 const SECTOR_CATEGORIES = {
   'פרטי':         ['בית פרטי','דירה','פנטהאוז','בניין מגורים'],
   'מבנה ציבור':   ['מוזיאון','ממשלתי','בית חולים','מבנה תרבות'],
   'מבנה חינוך':   ['אוניברסיטה','תיכון','בית ספר','גן ילדים'],
   'מבנה תעשייה':  ['מפעל','מרלו"ג'],
   'מסחרי':        ['משרדים','בית מלון','מסעדה','חנות','לובי'],
+  'אדריכלות נוף': ['פארק','מבנה חינוך','מגורים'],
 };
 const DB_SUPPLIERS = 'e3c62c03be9042c5b28d001293746fc2';
 const DB_CLIENTS = '046d5ac7985644e090f35249f060a510';
@@ -830,7 +831,7 @@ const LOCAL_PROXY = window.location.hostname === 'localhost'
   ? 'http://localhost:8765/notion'
   : window.location.origin + '/notion';
 
-const PIPELINE = ['שיחה נכנסת','הצעה נשלחה','ממתין לאישור','מאושר - בתיאום','סיור לוקיישן','ממתין ליום צילום','יום צילום','ממתין לעריכה','נמסר ללקוח','ממתין לתשלום','מכירת ספקים','Done','בוטל'];
+const PIPELINE = ['שיחה נכנסת','הצעה נשלחה','ממתין לאישור','מאושר - בתיאום','סיור לוקיישן','ממתין ליום צילום','יום צילום','ממתין לעריכה','נמסר ללקוח','ממתין לתשלום','מכירת ספקים','Done','לא נסגר'];
 const PKGS = ['5 תמונות — 1000₪','10 תמונות — 1500₪','20 תמונות — 2000₪','כל הסט — 2500₪','מחיר מותאם'];
 const PKG_PRICES = {'5 תמונות — 1000₪':1000,'10 תמונות — 1500₪':1500,'20 תמונות — 2000₪':2000,'כל הסט — 2500₪':2500};
 
@@ -905,6 +906,7 @@ function parseProject(page) {
     'date:מועד צילום:start': propText(page,'מועד צילום'),
     'date:תאריך הזנה:start': propText(page,'תאריך הזנה'),
     'date:תאריך פולואפ:start': propText(page,'תאריך פולואפ'),
+    'date:תאריך סיום עריכה:start': propText(page,'תאריך סיום עריכה') || '',
     'הערות': propText(page,'הערות'),
     'סקטור': propText(page,'סקטור'),
     'קטגוריה': propText(page,'קטגוריה'),
@@ -991,6 +993,7 @@ async function loadProjects() {
     renderStats();
     setTimeout(checkAutoFollowups, 2000);
     setTimeout(autoUpdateStatuses, 3000);
+    setTimeout(setAutoFollowups, 4000);
   } catch(e) {
     document.getElementById('projects-list').innerHTML = '<div class="loading" style="color:var(--red)">שגיאה: ' + e.message + '<br><br><small>ודא שהשרת רץ: python3 crm_server.py</small></div>';
   }
@@ -1937,8 +1940,25 @@ async function openProject(id) {
           <div class="section-title">פולואפ</div>
           <div class="row2">
             <div class="field"><label>תאריך פולואפ</label>
-              <input type="date" class="dp-input" onclick="DP.open(this,event)" readonly value="${p['date:תאריך פולואפ:start']||''}" onchange="updateDate('${id}','תאריך פולואפ',this.value)">
+              <div style="display:flex;align-items:center;gap:6px">
+                <input type="date" class="dp-input" onclick="DP.open(this,event)" readonly value="${p['date:תאריך פולואפ:start']||''}" onchange="updateDate('${id}','תאריך פולואפ',this.value)"
+                  style="flex:1;padding:6px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:var(--font);background:transparent;color:var(--text)">
+                ${p['date:תאריך פולואפ:start'] ? `<button onclick="clearFollowupDate('${id}')" title="מחק תאריך" style="border:none;background:transparent;cursor:pointer;font-size:13px;color:var(--text3);padding:2px 4px">✕</button>` : ''}
+              </div>
             </div>
+            <div class="detail-item">
+              <div class="label">תאריך סיום עריכה</div>
+              <input type="date" class="dp-input" onclick="DP.open(this,event)" readonly value="${p['date:תאריך סיום עריכה:start']||''}"
+                onchange="updateDate('${id}','תאריך סיום עריכה',this.value)"
+                style="width:100%;padding:6px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:var(--font);background:transparent;color:var(--text)">
+            </div>
+            ${p['סטטוס']==='ממתין לעריכה' && p['date:מועד צילום:start'] ? `
+            <div class="detail-item">
+              <div class="label">ימי עסקים מהצילום</div>
+              <div style="font-size:20px;font-weight:500;color:${businessDaysSince(p['date:מועד צילום:start'])>10?'#c0392b':'var(--text)'}">
+                ${businessDaysSince(p['date:מועד צילום:start'])} ימים
+              </div>
+            </div>` : ''}
           </div>
           ${suppliersHtml}
           <div class="row2">
@@ -3210,6 +3230,33 @@ async function saveProjectSummary(projectId, projectName, clientName, shootDate,
 }
 
 
+function businessDaysSince(dateStr) {
+  if (!dateStr) return 0;
+  const start = new Date(dateStr);
+  const today = new Date();
+  let count = 0;
+  const d = new Date(start);
+  d.setDate(d.getDate() + 1);
+  while (d <= today) {
+    const day = d.getDay();
+    if (day !== 5 && day !== 6) count++; // לא שישי/שבת
+    d.setDate(d.getDate() + 1);
+  }
+  return count;
+}
+
+async function clearFollowupDate(projectId) {
+  try {
+    await notionAPI('PATCH', '/pages/' + projectId, {
+      properties: { 'תאריך פולואפ': { date: null } }
+    });
+    const p = projects.find(x => x.id === projectId);
+    if (p) p['date:תאריך פולואפ:start'] = '';
+    showToast('✓ תאריך פולואפ נמחק');
+    openProject(projectId);
+  } catch(e) { showToast('שגיאה: ' + e.message); }
+}
+
 async function autoUpdateStatuses() {
   const today = new Date().toISOString().split('T')[0];
   const toUpdate = projects.filter(p => {
@@ -3234,6 +3281,29 @@ async function autoUpdateStatuses() {
   if (updated > 0) {
     renderProjects();
     showToast(`✓ ${updated} פרויקטים עודכנו ל"ממתין לעריכה"`);
+  }
+}
+
+async function setAutoFollowups() {
+  // פרויקטים בשלב 'הצעה נשלחה' ללא פולואפ — הוסף אחרי 7 ימים מהזנה
+  const today = new Date();
+  for (const p of projects) {
+    if (p['סטטוס'] !== 'הצעה נשלחה') continue;
+    if (p['date:תאריך פולואפ:start']) continue; // כבר יש פולואפ
+    const entry = p['date:תאריך הזנה:start'];
+    if (!entry) continue;
+    const entryDate = new Date(entry);
+    const diffDays = Math.floor((today - entryDate) / 86400000);
+    if (diffDays >= 7) {
+      // קבע תאריך פולואפ ל-היום
+      const todayStr = today.toISOString().split('T')[0];
+      try {
+        await notionAPI('PATCH', '/pages/' + p.id, {
+          properties: { 'תאריך פולואפ': { date: { start: todayStr } } }
+        });
+        p['date:תאריך פולואפ:start'] = todayStr;
+      } catch(e) {}
+    }
   }
 }
 
