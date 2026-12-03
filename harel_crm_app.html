@@ -322,6 +322,9 @@
     border-bottom: 1px solid var(--border); 
     z-index: 1; 
   }
+  .card-tabs { display:flex; border-bottom:1px solid var(--border2); margin-bottom:16px; overflow-x:auto }
+  .card-tab { padding:8px 14px; font-size:12px; letter-spacing:1px; cursor:pointer; border:none; background:none; color:var(--text3); border-bottom:2px solid transparent; font-family:inherit; white-space:nowrap }
+  .card-tab.active { color:var(--text); border-bottom-color:var(--text) }
   .modal-title { font-size: 13px; font-weight: 400; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text); }
   .modal-body { padding: 24px 28px; }
   .modal-footer { 
@@ -628,7 +631,7 @@ const DP = {
     const first = new Date(this.year, this.month, 1);
     const last = new Date(this.year, this.month + 1, 0);
     const startDow = first.getDay(); // 0=Sun
-    const today = new Date().toISOString().split('T')[0];
+    const today = todayLocal();
     const selected = this.input ? this.input.value : '';
     // Empty cells
     for (let i = 0; i < startDow; i++) {
@@ -720,6 +723,7 @@ const DP = {
         <button class="btn btn-primary" onclick="openSaleModal()">+ מכירת צילומים</button>
         <button class="btn btn-primary" onclick="openNewProject()">+ פרויקט חדש</button>
         <div class="icon-btn" onclick="logout()" title="התנתק">⚙</div>
+        <button class="btn" onclick="openQuickAdd()" title="רישום מהיר של פרויקט">+ רישום מהיר</button>
       </div>
     </div>
     <div class="nav">
@@ -908,7 +912,8 @@ function parseProject(page) {
     'date:תאריך הזנה:start': propText(page,'תאריך הזנה'),
     'date:תאריך פולואפ:start': propText(page,'תאריך פולואפ'),
     'date:תאריך סיום עריכה:start': propText(page,'תאריך סיום עריכה') || '',
-    'הערות': propText(page,'הערות'),
+    'הערות': (String(propText(page,'הערות')).startsWith('[סיכום] ') ? '' : propText(page,'הערות')),
+    'סיבת נפילה': propText(page,'סיבת נפילה'),
     'סקטור': propText(page,'סקטור'),
     'קטגוריה': propText(page,'קטגוריה'),
     'ממתין לתשלום': propText(page,'ממתין לתשלום'),
@@ -924,7 +929,8 @@ function parseProject(page) {
     'הסכם זכויות': propText(page,'הסכם זכויות'),
     'חשבונית הוצאה': propText(page,'חשבונית הוצאה'),
     'ספקים': propText(page,'ספקים'),
-    'סיכום פרויקט': propText(page,'סיכום פרויקט') || propText(page,'הערות')||'',
+    'סיכום פרויקט': propText(page,'סיכום פרויקט') || (String(propText(page,'הערות')).startsWith('[סיכום] ') ? String(propText(page,'הערות')).slice(8) : ''),
+    '_legacySummary': !propText(page,'סיכום פרויקט') && String(propText(page,'הערות')).startsWith('[סיכום] '),
     'sum:סיור לוקיישן': propText(page,'sum:סיור לוקיישן'),
     'sum:הערכות לצילומים': propText(page,'sum:הערכות לצילומים'),
     'sum:צילומים': propText(page,'sum:צילומים'),
@@ -993,8 +999,16 @@ async function loadProjects() {
     subProjects.forEach(p => { p['ספקים-משתתפים'] = []; p['לקוח-שם'] = (Array.isArray(p['לקוח'])?p['לקוח']:[]).map(id=>clientNames[normalizeId(id)]||clientNames[id]||'').filter(Boolean).join(' + '); });
     // Load participating suppliers for all projects
     await loadParticipatingSuppliers();
+    // פרויקט אב: הסטטוס העסקי נגזר מתתי-הפרויקטים
+    projects.forEach(p => {
+      const k = kidsOf(p); if (!k.length) return;
+      const bs = k.map(x => x['סטטוס עסקי'] || 'בתהליך');
+      p['סטטוס עסקי'] = bs.every(x => x === 'לא נסגר') ? 'לא נסגר' : (bs.some(x => x === 'בתהליך') ? 'בתהליך' : 'נסגר');
+      if (k.every(x => x['סטטוס'] === 'Done')) p['סטטוס'] = 'Done';
+    });
     renderProjects();
     renderStats();
+    setTimeout(migrateLegacySummaries, 1500);
     setTimeout(checkAutoFollowups, 2000);
     setTimeout(autoUpdateStatuses, 3000);
     setTimeout(setAutoFollowups, 4000);
@@ -1004,6 +1018,22 @@ async function loadProjects() {
 }
 
 let subProjects = [];
+function localDateStr(d) { return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function todayLocal() { return localDateStr(new Date()); }
+function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function chunkText(str) { const out = []; for (let i = 0; i < str.length; i += 1900) out.push({ text: { content: str.slice(i, i + 1900) } }); return out; }
+function friendlyError(e) {
+  const raw = (e && e.message) ? e.message : String(e);
+  console.error('CRM error:', raw);
+  let code = '', msg = '';
+  try { const j = JSON.parse(raw); code = j.code || ''; msg = j.message || ''; } catch(_) {}
+  if (/Failed to fetch|NetworkError|Load failed/i.test(raw)) return 'אין חיבור לשרת. אם המערכת לא הייתה בשימוש זמן מה, חכה כמה שניות ונסה שוב.';
+  if (code === 'rate_limited') return 'Notion עמוס כרגע. נסה שוב בעוד רגע.';
+  if (code === 'unauthorized' || code === 'restricted_resource') return 'אין הרשאה ל-Notion. בדוק את הטוקן ושהמסד משותף עם האינטגרציה.';
+  if (code === 'object_not_found') return 'הפריט לא נמצא ב-Notion. ייתכן שנמחק או שאינו משותף עם האינטגרציה.';
+  if (code === 'validation_error') return 'Notion לא קיבל את השינוי' + (msg ? ': ' + msg.slice(0, 90) : '') + '.';
+  return 'הפעולה נכשלה. נסה שוב, ואם זה חוזר, רענן את הדף.';
+}
 function findProj(id) { return projects.find(x=>x.id===id) || subProjects.find(x=>x.id===id); }
 function kidsOf(p) { const n = normalizeId(p.id); return subProjects.filter(k => k['פרויקט אב'] === n); }
 function calItems() { return projects.filter(p => !kidsOf(p).length).concat(subProjects); }
@@ -1135,15 +1165,6 @@ const STATUS_COLORS = {
   'לא נסגר':         { color: '#9a4a4a', bg: '#f5eaea' },  // אדום
 };
 
-function dateColor(s) {
-  if (!s) return 'var(--text2)';
-  if (s === 'ממתין ליום צילום') return '#2980b9';
-  if (s === 'ממתין לעריכה') return '#d4a017';
-  if (['נמסר ללקוח','ממתין לתשלום','מכירת ספקים'].includes(s)) return '#e07b2a';
-  if (s === 'Done') return '#27ae60';
-  if (s === 'בוטל') return '#c0392b';
-  return 'var(--text2)';
-}
 
 function dateColor(s) {
   if (!s) return 'var(--text2)';
@@ -1176,7 +1197,7 @@ function renderStats() {
   const tA = act.reduce((s,p)=>s+(projOffer(p)),0);
   const cl = projects.filter(p=>p['סטטוס עסקי']==='נסגר');
   const tC = cl.reduce((s,p)=>s+(projOffer(p)),0);
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayLocal();
   const fu = projects.filter(p=>p['date:תאריך פולואפ:start']&&p['date:תאריך פולואפ:start']<=today).length;
   document.getElementById('stats-bar').innerHTML = `
     <div class="stat-card"><div class="stat-label">פרויקטים פעילים</div><div class="stat-value">${act.length}</div></div>
@@ -1197,7 +1218,7 @@ function renderProjects() {
     (p['לקוח-שם']||'').toLowerCase().includes(sq) ||
     (p['מיקום']||'').toLowerCase().includes(sq)
   );
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayLocal();
   if (!list.length) { document.getElementById('projects-list').innerHTML='<div class="empty">אין פרויקטים להצגה</div>'; return; }
 
   const active = list.filter(p => p['סטטוס עסקי'] === 'בתהליך' || !p['סטטוס עסקי']);
@@ -1211,9 +1232,9 @@ function renderProjects() {
     return `<div class="project-card" onclick="openProject('${p.id}')">
       <div class="card-row">
         <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
-          <span class="card-title">${p['שם פרויקט']||'—'}</span>
+          <span class="card-title">${esc(p['שם פרויקט']||'—')}</span>
           ${kidsOf(p).length ? `<span style="font-size:10px;letter-spacing:1px;border:1px solid var(--border2);padding:1px 6px;color:var(--text2)">פרויקט אב · ${kidsOf(p).length} תתי-פרויקטים</span>` : ''}
-          ${clientLabel ? `<span style="font-size:12px;color:var(--text2)">${clientLabel}</span>` : ''}
+          ${clientLabel ? `<span style="font-size:12px;color:var(--text2)">${esc(clientLabel)}</span>` : ''}
         </div>
         <div style="display:flex;align-items:baseline;gap:16px">
           ${p['date:מועד צילום:start'] ? `<span style="font-size:13px;font-weight:400;color:${dateColor(p['סטטוס'])}">${p['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}
@@ -1229,7 +1250,7 @@ function renderProjects() {
         ${isDue?`<span class="followup-alert">↑ פולואפ</span>`:''}
       </div>
     </div>` + kidsOf(p).map(k => `<div onclick="openProject('${k.id}')" style="cursor:pointer;margin-right:24px;padding:8px 14px;border-right:2px solid var(--border2);border-bottom:1px solid var(--border2);display:flex;justify-content:space-between;align-items:baseline;gap:12px">
-        <span style="font-size:13px">${k['שם פרויקט']||'—'}<span style="font-size:10px;color:${statusColor(k['סטטוס'])};margin-right:8px">${k['סטטוס']||''}</span></span>
+        <span style="font-size:13px">${esc(k['שם פרויקט']||'—')}<span style="font-size:10px;color:${statusColor(k['סטטוס'])};margin-right:8px">${k['סטטוס']||''}</span></span>
         <span style="font-size:12px;color:var(--text2)">${k['date:מועד צילום:start'] ? k['date:מועד צילום:start'].split('-').reverse().join('.') + '  |  ' : ''}${fmt(projIncome(k))}</span>
       </div>`).join('');
   }
@@ -1474,7 +1495,7 @@ function renderCalendar() {
   }
   if (startDow > 0) weekNum = 1;
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayLocal();
   for (let d = 1; d <= lastDay.getDate(); d++) {
     const dateStr = `${state.year}-${String(state.month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
     const dayProjects = monthProjects.filter(p => p['date:מועד צילום:start'] === dateStr);
@@ -1564,7 +1585,13 @@ function renderFinance() {
   const tS = suppliers.reduce((s,p)=>s+(Number(p['סכום מכירה — רכישה'])||0),0);
   const paid = suppliers.filter(s=>s['תשלום התקבל']===true).reduce((s,p)=>s+(Number(p['סכום מכירה — רכישה'])||0),0);
   const pending = tS - paid;
-  const tFinal = closedOrActive.reduce((s,p)=>s+projIncome(p),0);
+  const closedOnly = projects.filter(p => p['סטטוס עסקי'] === 'נסגר');
+  const openPipe = projects.filter(p => (p['סטטוס עסקי'] || 'בתהליך') === 'בתהליך');
+  const tFinal = closedOnly.reduce((s,p)=>s+projIncome(p),0);
+  const tPipe = openPipe.reduce((s,p)=>s+projOffer(p),0);
+  const lostList = projects.filter(p => p['סטטוס עסקי'] === 'לא נסגר');
+  const lostBy = {}; lostList.forEach(p => { const r = p['סיבת נפילה'] || 'ללא סיבה'; lostBy[r] = (lostBy[r]||0) + 1; });
+  const lostText = lostList.length ? Object.entries(lostBy).map(([r,c]) => r + ' ' + c).join(' · ') : '—';
 
   // Monthly analysis — by shoot date
   const monthlyData = {};
@@ -1605,7 +1632,9 @@ function renderFinance() {
   document.getElementById('finance-content').innerHTML = `
     <div class="finance-grid">
       <div class="finance-card"><div class="stat-label">סה"כ הצעות</div><div class="stat-value" style="font-size:16px">${fmt(tP)}</div></div>
-      <div class="finance-card"><div class="stat-label">הכנסה סופית (כולל ספקים)</div><div class="stat-value" style="font-size:16px">${fmt(tFinal)}</div></div>
+      <div class="finance-card"><div class="stat-label">הכנסה שנסגרה (כולל ספקים)</div><div class="stat-value" style="font-size:16px">${fmt(tFinal)}</div></div>
+      <div class="finance-card"><div class="stat-label">פייפליין פתוח (הצעות בתהליך)</div><div class="stat-value" style="font-size:16px">${fmt(tPipe)}</div></div>
+      <div class="finance-card"><div class="stat-label">לא נסגרו — לפי סיבה</div><div class="stat-value" style="font-size:13px">${lostText}</div></div>
       <div class="finance-card"><div class="stat-label">הכנסות ספקים</div><div class="stat-value" style="font-size:16px">${fmt(tS)}</div></div>
       <div class="finance-card"><div class="stat-label">ממתין לתשלום ספקים</div><div class="stat-value" style="font-size:16px;color:var(--orange)">${fmt(pending)}</div></div>
       <div class="finance-card"><div class="stat-label">ממתין לתשלום לקוחות</div><div class="stat-value" style="font-size:16px;color:var(--orange)">${fmt(pendingPayment)}</div></div>
@@ -1792,6 +1821,7 @@ function closeModal() { document.getElementById('modal-container').innerHTML = '
 
 async function openProject(id) {
   const p = findProj(id)||{};
+  openModal('<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal"><div class="modal-body"><div class="loading">טוען פרויקט...</div></div></div></div>');
   // Load suppliers for this project
   let projectSuppliers = [];
   try {
@@ -1809,30 +1839,18 @@ async function openProject(id) {
     if (p['סקטור']) updateCategoryOptions(p['סקטור'], 'cat-sel-' + id, p['קטגוריה']||'');
   }, 100);
 
-  // Load existing summary
-  let existingSummary = null;
-  try {
-    const sr = await notionAPI('POST', '/databases/' + DB_SUMMARIES + '/query', {
-      filter: { property: 'פרויקט', relation: { contains: id } }, page_size: 1
-    });
-    existingSummary = sr.results?.[0] || null;
-  } catch(e) {}
-  const sm = existingSummary?.properties || {};
-  const getProp = (p, type) => {
-    if (!p) return '';
-    if (type==='text') return (p.rich_text||[]).map(t=>t.plain_text).join('');
-    if (type==='select') return p.select?.name||'';
-    return '';
-  };
-  const smSummaryId = existingSummary?.id || null;
+  // סיכום פרויקט — מקור אמת יחיד: השדה "סיכום פרויקט" בכרטיס הפרויקט
+  let smJson = {};
+  try { smJson = JSON.parse(p['סיכום פרויקט'] || '{}') || {}; } catch(e) { smJson = {}; }
+  const smSummaryId = null;
   const smFields = {
-    'סיור לוקיישן': getProp(sm['סיור לוקיישן'],'text'),
-    'הערכות לצילומים': getProp(sm['הערכות לצילומים'],'text'),
-    'צילומים': getProp(sm['צילומים'],'text'),
-    'עריכה': getProp(sm['עריכה'],'text'),
-    'סיכום': getProp(sm['סיכום'],'text'),
-    'סקטור': getProp(sm['סקטור'],'select') || p['סקטור'] || '',
-    'קטגוריה': getProp(sm['קטגוריה'],'text') || p['קטגוריה'] || '',
+    'סיור לוקיישן': smJson['סיור לוקיישן'] || '',
+    'הערכות לצילומים': smJson['הערכות לצילומים'] || '',
+    'צילומים': smJson['צילומים'] || '',
+    'עריכה': smJson['עריכה'] || '',
+    'סיכום': smJson['סיכום'] || '',
+    'סקטור': p['סקטור'] || '',
+    'קטגוריה': p['קטגוריה'] || '',
   };
 
   const suppliersHtml = projectSuppliers.length ? `
@@ -1854,33 +1872,45 @@ async function openProject(id) {
     <div class="modal-overlay" onclick="if(event.target===this)closeModal()">
       <div class="modal">
         <div class="modal-header">
-          <span class="modal-title">${p['שם פרויקט']||'פרויקט'}</span>
+          <input id="proj-name-${id}" class="modal-title" value="${(p['שם פרויקט']||'').replace(/"/g,'&quot;')}" placeholder="שם פרויקט" onchange="updateProjectName('${id}',this.value)" style="flex:1;min-width:0;background:transparent;border:none;border-bottom:1px dashed var(--border2);outline:none;font-family:inherit;padding:2px 0;text-transform:none">
           <button class="icon-btn btn-ghost" onclick="closeModal()" style="color:var(--text)">✕</button>
         </div>
         <div class="modal-body">
-          ${subProjectsSection(p, id)}
+          <div class="card-tabs">
+            <button class="card-tab" data-t="details" onclick="setCardTab('details')">פרטים</button>
+            <button class="card-tab" data-t="shoot" onclick="setCardTab('shoot')">צילום ועריכה</button>
+            <button class="card-tab" data-t="money" onclick="setCardTab('money')">כספים וספקים</button>
+            <button class="card-tab" data-t="summary" onclick="setCardTab('summary')">סיכום</button>
+          </div>
+          <div data-tab="details">${subProjectsSection(p, id)}</div>
           <div class="detail-grid">
-            <div class="detail-item">
+            <div class="detail-item" data-tab="details">
               <div class="label">סטטוס תפעולי</div>
               <select onchange="updateProp('${id}','סטטוס',this.value);this.style.color=statusColor(this.value);this.style.background=statusBg(this.value)" style="color:${statusColor(p['סטטוס'])};background:${statusBg(p['סטטוס'])}">
                 ${PIPELINE.map(s=>`<option ${p['סטטוס']===s?'selected':''}>${s}</option>`).join('')}
               </select>
             </div>
-            <div class="detail-item">
+            <div class="detail-item" data-tab="details">
               <div class="label">סטטוס עסקי</div>
-              <select onchange="updateProp('${id}','סטטוס עסקי',this.value);this.style.color=statusColor(this.value);this.style.background=statusBg(this.value)" style="color:${statusColor(p['סטטוס עסקי'])};background:${statusBg(p['סטטוס עסקי'])}">
+              ${kidsOf(p).length ? `<div class="value">${p['סטטוס עסקי']||'בתהליך'}<div style="font-size:11px;color:var(--text3);margin-top:2px">נגזר מתתי-הפרויקטים</div></div>` : `<select onchange="updateProp('${id}','סטטוס עסקי',this.value);this.style.color=statusColor(this.value);this.style.background=statusBg(this.value)" style="color:${statusColor(p['סטטוס עסקי'])};background:${statusBg(p['סטטוס עסקי'])}">
                 ${['בתהליך','נסגר','לא נסגר'].map(s=>`<option ${p['סטטוס עסקי']===s?'selected':''}>${s}</option>`).join('')}
+              </select>`}
+            </div>
+            <div class="detail-item" data-tab="details">
+              <div class="label">סיבת נפילה</div>
+              <select id="loss-reason-${id}" onchange="setLossReason('${id}',this.value)" style="width:100%;padding:6px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:inherit;background:transparent;color:var(--text)">
+                ${['','מחיר','תזמון','לא רלוונטי','אחר'].map(o=>`<option value="${o}" ${(p['סיבת נפילה']||'')===o?'selected':''}>${o||'—'}</option>`).join('')}
               </select>
             </div>
-            <div class="detail-item">
+            <div class="detail-item" data-tab="money">
               <div class="label">סכום הצעה</div>
               ${kidsOf(p).length ? `<div class="value">${fmt(projOffer(p))}<div style="font-size:11px;color:var(--text3);margin-top:2px">סכום מצטבר מתתי-הפרויקטים</div></div>` : `<input type="number" value="${p['סכום הצעה']!=null?p['סכום הצעה']:''}" placeholder="הזן סכום" onchange="updateNumber('${id}','סכום הצעה',this.value)" style="width:100%;padding:6px 8px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:inherit;background:var(--surface);color:var(--text)">`}
             </div>
-            <div class="detail-item"><div class="label">הכנסה סופית</div>
+            <div class="detail-item" data-tab="money"><div class="label">הכנסה סופית</div>
               <div class="value" id="income-val-${id}" style="color:var(--green)">${fmt(projIncome(p))}</div>
               ${projSuppliers(p) ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">מתוכם ספקים: ${fmt(projSuppliers(p))}</div>` : ''}
             </div>
-            <div class="detail-item">
+            <div class="detail-item" data-tab="details">
             <div class="label">לקוח</div>
             <div id="client-edit-${id}">
               <input type="text" 
@@ -1902,7 +1932,7 @@ async function openProject(id) {
             </div>
             <button onclick="addClientRow('${id}')" style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;border:none;background:transparent;cursor:pointer;color:var(--text3);padding:4px 0;font-family:var(--font)">+ לקוח נוסף</button>
           </div>
-            <div class="detail-item">
+            <div class="detail-item" data-tab="shoot">
             <div class="label">מועד צילום</div>
             <div id="shoot-dates-${id}">
               <div style="display:flex;align-items:center;gap:6px;margin-bottom:4px">
@@ -1916,8 +1946,8 @@ async function openProject(id) {
             <button onclick="addShootDate('${id}')"
               style="font-size:10px;letter-spacing:1.5px;text-transform:uppercase;border:none;background:transparent;cursor:pointer;color:var(--text3);padding:4px 0;font-family:var(--font)">+ הוסף מועד</button>
           </div>
-            <div class="detail-item"><div class="label">סוג שירות</div><div class="value">${p['סוג שירות']||'—'}</div></div>
-          <div class="detail-item">
+            <div class="detail-item" data-tab="details"><div class="label">סוג שירות</div><div class="value">${p['סוג שירות']||'—'}</div></div>
+          <div class="detail-item" data-tab="details">
             <div class="label">מקור פנייה</div>
             <select onchange="updateProp('${id}','מקור פנייה',this.value)" style="width:100%;padding:6px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:var(--font);background:transparent;color:var(--text)">
               <option value="">בחר...</option>
@@ -1928,21 +1958,21 @@ async function openProject(id) {
               style="display:${p['מקור פנייה']==='אחר'?'block':'none'};margin-top:6px;width:100%;padding:7px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:var(--font);background:transparent;outline:none"
               onchange="updateProp('${id}','הערות',this.value)">
           </div>
-          <div class="detail-item">
+          <div class="detail-item" data-tab="details">
             <div class="label">סקטור</div>
             <select onchange="updateProjectSector('${id}',this.value)" style="width:100%;padding:6px 8px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:inherit;background:var(--surface);color:var(--text)">
               <option value="">בחר...</option>
               ${SECTORS.map(s=>`<option value="${s}" ${p['סקטור']===s?'selected':''}>${s}</option>`).join('')}
             </select>
           </div>
-          <div class="detail-item">
+          <div class="detail-item" data-tab="details">
             <div class="label">קטגוריה</div>
             <select id="cat-sel-${id}" onchange="updateText('${id}','קטגוריה',this.value)" style="width:100%;padding:6px 8px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:inherit;background:var(--surface);color:var(--text)">
               <option value="">בחר קטגוריה...</option>
               ${p['סקטור'] ? (SECTOR_CATEGORIES[p['סקטור']]||['אחר']).map(cat=>`<option value="${cat}" ${p['קטגוריה']===cat?'selected':''}>${cat}</option>`).join('') : '<option value="" disabled>בחר סקטור תחילה...</option>'}
             </select>
           </div>
-            <div class="detail-item" style="grid-column:1/-1">
+            <div class="detail-item" style="grid-column:1/-1" data-tab="details">
             <div class="label">מיקום</div>
             <div style="display:flex;gap:6px;align-items:center">
               <input id="loc-input-${id}" type="text" value="${p['מיקום']||''}" placeholder="עיר / כתובת" onchange="updateText('${id}','מיקום',this.value)" style="flex:1;padding:6px 8px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:var(--font-sans);background:var(--surface);color:var(--text)">
@@ -1950,8 +1980,8 @@ async function openProject(id) {
             </div>
           </div>
           </div>
-          <div class="section-title">לוגיסטיקה</div>
-          <div class="checklist">
+          <div class="section-title" data-tab="shoot">לוגיסטיקה</div>
+          <div class="checklist" data-tab="shoot">
             ${[
               ['סיור לוקיישן','סיור לוקיישן'],
               ['חוזה נחתם','חוזה נחתם'],
@@ -1966,12 +1996,12 @@ async function openProject(id) {
                 <span>${l}</span>
               </label>`).join('')}
           </div>
-          <div class="section-title">הערות</div>
-          <div class="field">
+          <div class="section-title" data-tab="details">הערות</div>
+          <div class="field" data-tab="details">
             <textarea rows="3" placeholder="הערות פרויקט..." onchange="updateText('${id}','הערות',this.value)" style="width:100%;padding:8px 10px;border:1px solid var(--border2);border-radius:var(--radius-sm);font-size:13px;font-family:var(--font-sans);background:var(--surface);color:var(--text);resize:vertical;line-height:1.5">${p['הערות']||''}</textarea>
           </div>
-          <div class="section-title">פולואפ</div>
-          <div class="row2">
+          <div class="section-title" data-tab="shoot">פולואפ</div>
+          <div class="row2" data-tab="shoot">
             <div class="field"><label>תאריך פולואפ</label>
               <div style="display:flex;align-items:center;gap:6px">
                 <input type="date" class="dp-input" onclick="DP.open(this,event)" readonly value="${p['date:תאריך פולואפ:start']||''}" onchange="updateDate('${id}','תאריך פולואפ',this.value)"
@@ -1979,20 +2009,21 @@ async function openProject(id) {
                 ${p['date:תאריך פולואפ:start'] ? `<button onclick="clearFollowupDate('${id}')" title="מחק תאריך" style="border:none;background:transparent;cursor:pointer;font-size:13px;color:var(--text3);padding:2px 4px">✕</button>` : ''}
               </div>
             </div>
-            <div class="detail-item">
+            <div class="detail-item" data-tab="shoot">
               <div class="label">תאריך סיום עריכה</div>
               <input type="date" class="dp-input" onclick="DP.open(this,event)" readonly value="${p['date:תאריך סיום עריכה:start']||''}"
                 onchange="updateDate('${id}','תאריך סיום עריכה',this.value)"
                 style="width:100%;padding:6px 0;border:none;border-bottom:1px solid var(--border2);font-size:13px;font-family:var(--font);background:transparent;color:var(--text)">
             </div>
             ${p['סטטוס']==='ממתין לעריכה' && p['date:מועד צילום:start'] ? `
-            <div class="detail-item">
+            <div class="detail-item" data-tab="shoot">
               <div class="label">ימי עסקים מהצילום</div>
               <div style="font-size:20px;font-weight:500;color:${businessDaysSince(p['date:מועד צילום:start'])>10?'#c0392b':'var(--text)'}">
                 ${businessDaysSince(p['date:מועד צילום:start'])} ימים
               </div>
             </div>` : ''}
           </div>
+          <div data-tab="money">
           ${suppliersHtml}
           <div class="row2">
             <div class="field"><label>שם ספק</label><input id="asn" type="text" placeholder="שם הספק" list="sup-datalist" autocomplete="off"><datalist id="sup-datalist"></datalist></div>
@@ -2015,6 +2046,8 @@ async function openProject(id) {
           </div>
           <button class="btn btn-sm" style="width:100%;margin-top:4px" onclick="addSupToProject('${id}')">+ הוסף ספק</button>
         </div>
+          </div>
+        <div data-tab="summary">
         <div class="section-title">סיכום פרויקט</div>
         <div class="row2">
           <div class="field">
@@ -2057,13 +2090,15 @@ async function openProject(id) {
                 >${smFields[f]||''}</div>
             </div>
           </div>`).join('')}
-        <button class="btn btn-primary" style="width:100%;margin-bottom:16px" onclick="saveProjectSummary('${id}','${p['שם פרויקט']||''}','${p['לקוח-שם']||''}','${p['date:מועד צילום:start']||''}',${JSON.stringify(smSummaryId)})">שמור סיכום</button>
+        <button class="btn btn-primary" style="width:100%;margin-bottom:16px" onclick="saveProjectSummary('${id}')">שמור סיכום</button>
+        </div>
         <div class="modal-footer">
           <button class="btn" style="color:var(--red);border-color:var(--red)" onclick="deleteProject('${id}')">מחק</button>
           <button class="btn btn-primary" onclick="closeModal()">סגור</button>
         </div>
       </div>
     </div>`);
+  setCardTab('details');
 }
 
 function toggleSupplierFields() {
@@ -2127,7 +2162,7 @@ async function saveClientEdit(clientId, oldName) {
     closeModal();
     renderClients();
     renderProjects();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 function openClientModal(name, clientId) {
@@ -2276,7 +2311,7 @@ function editSupplierName(id) {
     if (s) s['שם ספק'] = newName.trim();
     showToast('✓ שם עודכן');
     renderSuppliers();
-  }).catch(e => showToast('שגיאה: ' + e.message));
+  }).catch(e => showToast(friendlyError(e)));
 }
 
 async function updateSupProp(id, field, type, value) {
@@ -2289,7 +2324,7 @@ async function updateSupProp(id, field, type, value) {
     const s = suppliers.find(x=>x.id===id);
     if (s) s[field] = type === 'number' ? (value ? Number(value) : null) : value;
     showToast('✓ עודכן');
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function saveSupplierDetails(id) {
@@ -2310,11 +2345,11 @@ async function saveSupplierDetails(id) {
     if (s) { s['שם ספק']=name||s['שם ספק']; s['תפקיד']=role; s['איש קשר']=contact; s['טלפון']=phone; s['מייל']=email; }
     showToast('✓ פרטי ספק עודכנו');
     renderSuppliers();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 function openFollowups() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayLocal();
   const due = projects.filter(p=>p['date:תאריך פולואפ:start']&&p['date:תאריך פולואפ:start']<=today);
   openModal(`
     <div class="modal-overlay" onclick="if(event.target===this)closeModal()">
@@ -2474,7 +2509,7 @@ async function saveSale() {
     showToast('✓ מכירה נשמרה בהצלחה');
     closeModal();
     await loadSuppliers();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function addSecondClient(projectId, clientName) {
@@ -2503,7 +2538,7 @@ async function addSecondClient(projectId, clientName) {
     // Clear input
     const input = document.getElementById('modal-client2-' + projectId);
     if (input) { input.value = ''; input.placeholder = '✓ ' + clientName; }
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 function addNewProjectDate() {
@@ -2606,12 +2641,16 @@ function startParentConversion(id) {
   const p = findProj(id); if (!p) return;
   document.getElementById('sub-convert-' + id).style.display = 'none';
   document.getElementById('sub-draft-wrap-' + id).style.display = 'block';
-  addSubDraft(id, (p['שם פרויקט']||'') + ' — 1', p['סכום הצעה'] || '');
+  addSubDraft(id, (p['שם פרויקט']||'') + ' — 1', '');
 }
 function cancelParentConversion(id) {
   document.getElementById('sub-drafts-' + id).innerHTML = '';
   document.getElementById('sub-draft-wrap-' + id).style.display = 'none';
   const c = document.getElementById('sub-convert-' + id); if (c) c.style.display = 'flex';
+}
+function setCardTab(t) {
+  document.querySelectorAll('.modal [data-tab]').forEach(el => { el.style.display = (el.dataset.tab === t) ? '' : 'none'; });
+  document.querySelectorAll('.card-tab').forEach(b => b.classList.toggle('active', b.dataset.t === t));
 }
 function subProjectsSection(p, id) {
   const box = 'border:1px solid var(--border2);padding:12px 14px;margin-bottom:16px';
@@ -2621,7 +2660,7 @@ function subProjectsSection(p, id) {
     const sibs = par ? kidsOf(par) : [];
     return `<div style="${box};display:flex;justify-content:space-between;align-items:center;gap:12px">
       <div><div class="label">תת-פרויקט של</div>
-        <div style="font-size:14px;font-weight:500;margin-top:3px">${par ? (par['שם פרויקט']||'—') : '—'}</div>
+        <div style="font-size:14px;font-weight:500;margin-top:3px">${par ? esc(par['שם פרויקט']||'—') : '—'}</div>
         ${sibs.length ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">${sibs.length} תתי-פרויקטים · סה״כ פרויקט אב ${fmt(projIncome(par))}</div>` : ''}</div>
       ${par ? `<button class="btn btn-sm" onclick="openProject('${par.id}')">‹ חזרה לפרויקט אב</button>` : ''}
     </div>`;
@@ -2638,7 +2677,7 @@ function subProjectsSection(p, id) {
   if (!kids.length) {
     return `<div style="${box}">
       <div id="sub-convert-${id}" style="display:flex;justify-content:space-between;align-items:center;gap:12px">
-        <div style="font-size:12px;color:var(--text2);line-height:1.6">פרויקט עם כמה חלקים נפרדים (עד 10)?<br>הפיצול הופך אותו לפרויקט אב. סכום ההצעה הנוכחי יעבור לתת-פרויקט הראשון.</div>
+        <div style="font-size:12px;color:var(--text2);line-height:1.6">פרויקט עם כמה חלקים נפרדים (עד 10)?<br>הפיצול הופך אותו לפרויקט אב. סכום ההצעה של האב מתבטל, והסכום נקבע רק מסך תתי-הפרויקטים.</div>
         <button class="btn btn-sm" onclick="startParentConversion('${id}')">פצל לתתי-פרויקטים</button></div>
       ${draftArea}</div>`;
   }
@@ -2649,7 +2688,7 @@ function subProjectsSection(p, id) {
       <div style="font-size:11px;color:var(--text3)">לחיצה על שורה פותחת את תת-הפרויקט</div></div>
     <div style="display:grid;${cols};gap:8px;font-size:10px;color:var(--text3);padding:4px 0;border-bottom:1px solid var(--border2)"><span>שם</span><span>סטטוס</span><span>הצעה</span><span>סה״כ</span></div>
     ${kids.map(k => `<div onclick="openProject('${k.id}')" style="display:grid;${cols};gap:8px;font-size:13px;padding:8px 0;border-bottom:1px solid var(--border2);cursor:pointer;align-items:center">
-      <span>${k['שם פרויקט']||'—'}${k['date:מועד צילום:start'] ? `<span style="font-size:10px;color:var(--text3);margin-right:6px">${k['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}</span><span style="font-size:11px;color:${statusColor(k['סטטוס'])}">${k['סטטוס']||'—'}</span><span>${fmt(projOffer(k))}</span><span>${fmt(projIncome(k))}</span></div>`).join('')}
+      <span>${esc(k['שם פרויקט']||'—')}${k['date:מועד צילום:start'] ? `<span style="font-size:10px;color:var(--text3);margin-right:6px">${k['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}</span><span style="font-size:11px;color:${statusColor(k['סטטוס'])}">${k['סטטוס']||'—'}</span><span>${fmt(projOffer(k))}</span><span>${fmt(projIncome(k))}</span></div>`).join('')}
     ${direct ? `<div style="display:grid;${cols};gap:8px;font-size:12px;padding:8px 0;border-bottom:1px solid var(--border2);color:var(--text2)"><span>מכירות ספקים ישירות על הפרויקט האב</span><span></span><span></span><span>${fmt(direct)}</span></div>` : ''}
     <div style="display:grid;${cols};gap:8px;font-size:13px;font-weight:600;padding:10px 0"><span>סה״כ פרויקט אב</span><span></span><span>${fmt(projOffer(p))}</span><span>${fmt(projIncome(p))}</span></div>
     ${draftArea}
@@ -2672,7 +2711,7 @@ async function saveSubDrafts(id) {
         'שם פרויקט': { title: [{ text: { content: r.name } }] },
         'פרויקט אב': { rich_text: [{ text: { content: normalizeId(id) } }] },
         'סטטוס עסקי': { select: { name: p['סטטוס עסקי'] || 'בתהליך' } },
-        'תאריך הזנה': { date: { start: new Date().toISOString().split('T')[0] } }
+        'תאריך הזנה': { date: { start: todayLocal() } }
       };
       if (p['סטטוס']) props['סטטוס'] = { status: { name: p['סטטוס'] } };
       if (Array.isArray(p['לקוח']) && p['לקוח'].length) props['לקוח'] = { relation: p['לקוח'].map(x => ({ id: x })) };
@@ -2680,14 +2719,14 @@ async function saveSubDrafts(id) {
       if (r.date) props['מועד צילום'] = { date: { start: r.date } };
       await notionAPI('POST', '/pages', { parent: { database_id: DB_PROJECTS }, properties: props });
     }
-    // האב הוא מכל כאן — הסכום עובר לתתי-הפרויקטים
-    if (first && p['סכום הצעה']) {
+    // האב הוא מכל בלבד — הצעה ראשונית שלו מבוטלת, הסכום נקבע אך ורק מתתי-הפרויקטים
+    if (p['סכום הצעה']) {
       await notionAPI('PATCH', '/pages/' + id, { properties: { 'סכום הצעה': { number: null } } });
     }
     showToast('✓ ' + rows.length + ' תתי-פרויקטים נשמרו');
     await loadProjects();
     openProject(id);
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 let _parentPropReady = false;
@@ -2707,14 +2746,14 @@ function deleteProject(id) {
   const parentP = p && p['פרויקט אב'] ? projects.find(x => normalizeId(x.id) === p['פרויקט אב']) : null;
   Promise.all(ids.map(x => notionAPI('PATCH', '/pages/' + x, { archived: true })))
     .then(async () => { showToast('✓ פרויקט נמחק'); closeModal(); await loadProjects(); if (parentP) openProject(parentP.id); })
-    .catch(e => showToast('שגיאה: ' + e.message));
+    .catch(e => showToast(friendlyError(e)));
 }
 
 function deleteSupplier(id) {
   if (!confirm('למחוק את הספק?')) return;
   notionAPI('PATCH', '/pages/' + id, { archived: true })
     .then(() => { showToast('✓ ספק נמחק'); loadSuppliers(); closeModal(); })
-    .catch(e => showToast('שגיאה: ' + e.message));
+    .catch(e => showToast(friendlyError(e)));
 }
 
 function toggleDarkMode() {
@@ -2762,7 +2801,7 @@ async function updateClientInProject(projectId, input) {
     p['לקוח-שם'] = existing.map(id => clientNames[normalizeId(id)]||clientNames[id]||'').filter(Boolean).join(' + ');
     showToast('✓ לקוח עודכן');
     renderProjects();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function removeClientFromProject(projectId, cid, row) {
@@ -2780,7 +2819,7 @@ async function removeClientFromProject(projectId, cid, row) {
     row?.remove();
     showToast('✓ לקוח הוסר');
     renderProjects();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 function addClientRow(projectId) {
@@ -2867,12 +2906,12 @@ async function updateShootDate(projectId, input) {
     if (p) p['date:מועד צילום:start'] = primaryDate;
     showToast('✓ תאריך עודכן');
     renderProjects();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 function openNewProject() {
   newSuppliers = [];
-  const todayStr = new Date().toISOString().split('T')[0];
+  const todayStr = todayLocal();
   if (!suppliers.length) loadSuppliers().then(updateSupplierDatalist);
   else updateSupplierDatalist();
   // Populate client datalist
@@ -3069,6 +3108,50 @@ async function findOrCreateClient(clientName) {
   return newClient.id;
 }
 
+function openQuickAdd() {
+  openModal(`<div class="modal-overlay" onclick="if(event.target===this)closeModal()"><div class="modal" style="max-width:460px">
+    <div class="modal-header"><span class="modal-title">רישום מהיר</span><button class="icon-btn btn-ghost" onclick="closeModal()" style="color:var(--text)">✕</button></div>
+    <div class="modal-body" onkeydown="if(event.key==='Enter'&&event.target.tagName!=='SELECT'){event.preventDefault();saveQuickAdd(false)}">
+      <div class="field"><label>שם פרויקט</label><input id="qa-name" type="text" autocomplete="off"></div>
+      <div class="field"><label>לקוח</label><input id="qa-client" type="text" list="global-clients-datalist" autocomplete="off"></div>
+      <div class="row2">
+        <div class="field"><label>מקור פנייה</label><select id="qa-src"><option value="">בחר...</option>${['המלצה','לקוח חוזר','פנייה יזומה על ידי','אינסטגרם','מייל','טלפון','וואטסאפ','אחר'].map(x=>`<option>${x}</option>`).join('')}</select></div>
+        <div class="field"><label>סכום הצעה (₪)</label><input id="qa-price" type="number" placeholder="0"></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="btn btn-primary" style="flex:1" onclick="saveQuickAdd(false)">שמור</button>
+        <button class="btn" style="flex:1" onclick="saveQuickAdd(true)">שמור והוסף עוד</button>
+      </div>
+    </div></div></div>`);
+  setTimeout(() => document.getElementById('qa-name')?.focus(), 50);
+}
+async function saveQuickAdd(again) {
+  const name = document.getElementById('qa-name')?.value.trim();
+  if (!name) { showToast('נא למלא שם פרויקט'); document.getElementById('qa-name')?.focus(); return; }
+  const client = document.getElementById('qa-client')?.value.trim();
+  const src = document.getElementById('qa-src')?.value;
+  const price = document.getElementById('qa-price')?.value;
+  const props = {
+    'שם פרויקט': { title: [{ text: { content: name } }] },
+    'סטטוס': { status: { name: 'שיחה נכנסת' } },
+    'סטטוס עסקי': { select: { name: 'בתהליך' } },
+    'תאריך הזנה': { date: { start: todayLocal() } }
+  };
+  if (src) {
+    const notionSources = ['פנייה ישירה','המלצה','לקוח חוזר','וואטסאפ','אחר','פנייה יזומה על ידי','הפנייה מגל'];
+    if (notionSources.includes(src)) props['מקור פנייה'] = { select: { name: src } };
+    else { props['מקור פנייה'] = { select: { name: 'אחר' } }; props['הערות'] = { rich_text: [{ text: { content: 'מקור פנייה: ' + src } }] }; }
+  }
+  if (price) props['סכום הצעה'] = { number: Number(price) };
+  try {
+    if (client) { const cid = await findOrCreateClient(client); if (cid) props['לקוח'] = { relation: [{ id: cid }] }; }
+    await notionAPI('POST', '/pages', { parent: { database_id: DB_PROJECTS }, properties: props });
+    showToast('✓ ' + name + ' נשמר');
+    if (again) { ['qa-name','qa-client','qa-src','qa-price'].forEach(i => { const el = document.getElementById(i); if (el) el.value = ''; }); document.getElementById('qa-name')?.focus(); loadProjects(); }
+    else { closeModal(); await loadProjects(); }
+  } catch(e) { showToast(friendlyError(e)); }
+}
+
 async function saveProject() {
   const name = document.getElementById('nn')?.value.trim();
   if (!name) { alert('נא למלא שם פרויקט'); return; }
@@ -3110,7 +3193,7 @@ async function saveProject() {
 
   // Entry date - default today
   const entryInput = document.getElementById('nentry')?.value;
-  const entryDate = entryInput || new Date().toISOString().split('T')[0];
+  const entryDate = entryInput || todayLocal();
   props['תאריך הזנה'] = { date: { start: entryDate } };
 
   const sups = [...newSuppliers].filter(s=>s.name.trim());
@@ -3154,7 +3237,7 @@ async function saveProject() {
 
     showToast('✓ הפרויקט נשמר בהצלחה');
     await loadProjects();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function updateProp(id, field, value) {
@@ -3180,6 +3263,7 @@ async function updateProp(id, field, value) {
       } else throw e1;
     }
     const p = findProj(id);
+    if ((field === 'סטטוס' || field === 'סטטוס עסקי') && value === 'לא נסגר') setTimeout(() => askLossReason(id), 150);
     if (p) {
       p[field] = value;
       if (field === 'סטטוס' && value === 'לא נסגר') p['סטטוס עסקי'] = 'לא נסגר';
@@ -3187,17 +3271,9 @@ async function updateProp(id, field, value) {
     }
     renderProjects(); renderStats();
     showToast('✓ עודכן');
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
-function updateCategoryOptions() {
-  const sector = document.getElementById('sm-sector')?.value;
-  const catSel = document.getElementById('sm-category');
-  if (!catSel) return;
-  const cats = SECTOR_CATEGORIES[sector] || [];
-  catSel.innerHTML = '<option value="">בחר קטגוריה...</option>' +
-    cats.map(c => `<option value="${c}">${c}</option>`).join('');
-}
 
 function updateCategoryOptions(sector, targetId, currentVal) {
   const sel = document.getElementById(targetId);
@@ -3232,7 +3308,7 @@ async function updateNumber(id, field, value) {
     if (inc && p) inc.textContent = fmt(projIncome(p));
     renderProjects(); renderStats();
     showToast('✓ עודכן');
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function updateProjectSector(id, sector) {
@@ -3248,7 +3324,42 @@ async function updateProjectSector(id, sector) {
     if (smSector) {
       smSector.value = sector;
     }
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
+}
+
+function askLossReason(id) {
+  const old = document.getElementById('reason-overlay'); if (old) old.remove();
+  const opts = ['מחיר','תזמון','לא רלוונטי','אחר'];
+  const d = document.createElement('div');
+  d.id = 'reason-overlay';
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center';
+  d.innerHTML = `<div style="background:var(--surface);color:var(--text);padding:22px 24px;min-width:280px;max-width:90vw;border:1px solid var(--border2)">
+      <div style="font-size:13px;margin-bottom:14px">מה הסיבה שהפרויקט לא נסגר?</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px">${opts.map(o => `<button class="btn" onclick="setLossReason('${id}','${o}')">${o}</button>`).join('')}</div>
+      <button class="btn btn-sm" onclick="document.getElementById('reason-overlay').remove()">דלג</button></div>`;
+  document.body.appendChild(d);
+}
+async function setLossReason(id, reason) {
+  const ov = document.getElementById('reason-overlay'); if (ov) ov.remove();
+  try {
+    await notionAPI('PATCH', '/pages/' + id, { properties: { 'סיבת נפילה': reason ? { select: { name: reason } } : { select: null } } });
+    const p = findProj(id); if (p) p['סיבת נפילה'] = reason || '';
+    const el = document.getElementById('loss-reason-' + id); if (el) el.value = reason || '';
+    renderStats(); if (typeof renderFinance === 'function' && document.getElementById('finance-content')) renderFinance();
+    showToast('✓ סיבה נשמרה');
+  } catch(e) { showToast(friendlyError(e)); }
+}
+
+async function updateProjectName(id, value) {
+  const name = (value||'').trim();
+  const p = findProj(id);
+  if (!name) { const el = document.getElementById('proj-name-' + id); if (el && p) el.value = p['שם פרויקט']||''; showToast('שם הפרויקט לא יכול להיות ריק'); return; }
+  try {
+    await notionAPI('PATCH', '/pages/' + id, { properties: { 'שם פרויקט': { title: [{ text: { content: name } }] } } });
+    if (p) p['שם פרויקט'] = name;
+    renderProjects();
+    showToast('✓ שם עודכן');
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function updateText(id, field, value) {
@@ -3257,7 +3368,7 @@ async function updateText(id, field, value) {
     const p = findProj(id);
     if (p) p[field] = value;
     showToast('✓ עודכן');
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function updateCheck(id, field, checked) {
@@ -3312,7 +3423,7 @@ async function addSupToProject(projectId) {
     // Reload suppliers and reopen project
     await loadSuppliers();
     await openProject(projectId);
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 // ─── Auth ─────────────────────────────────────────────────────────────────
@@ -3354,12 +3465,12 @@ async function deletePage(id, name, onSuccess) {
     showToast('✓ הועבר לפח');
     closeModal();
     if (onSuccess) onSuccess();
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 // smFormat/smColor replaced by execCommand on contenteditable
 
-async function saveProjectSummary(projectId, projectName, clientName, shootDate, existingId) {
+async function saveProjectSummary(projectId) {
   const fields = ['סיור לוקיישן','הערכות לצילומים','צילומים','עריכה','סיכום'];
   const sumData = {};
   fields.forEach(f => {
@@ -3368,30 +3479,28 @@ async function saveProjectSummary(projectId, projectName, clientName, shootDate,
   });
   showToast('שומר סיכום...');
   try {
-    await notionAPI('PATCH', '/pages/' + projectId, {
-      properties: {
-        'סיכום פרויקט': { rich_text: [{ text: { content: JSON.stringify(sumData) } }] }
-      }
-    });
+    const json = JSON.stringify(sumData);
+    await notionAPI('PATCH', '/pages/' + projectId, { properties: { 'סיכום פרויקט': { rich_text: chunkText(json) } } });
     const p = findProj(projectId);
-    if (p) p['סיכום פרויקט'] = JSON.stringify(sumData);
+    if (p) p['סיכום פרויקט'] = json;
     showToast('✓ סיכום נשמר');
     loadSummaries();
     closeModal();
-  } catch(e) {
-    // If field doesn't exist, save to הערות instead
-    try {
-      await notionAPI('PATCH', '/pages/' + projectId, {
-        properties: { 'הערות': { rich_text: [{ text: { content: '[סיכום] ' + JSON.stringify(sumData) } }] } }
-      });
-      const p = findProj(projectId);
-      if (p) p['סיכום פרויקט'] = JSON.stringify(sumData);
-      showToast('✓ סיכום נשמר');
-      loadSummaries();
-      closeModal();
-    } catch(e2) { showToast('שגיאה: ' + e2.message); }
-  }
+  } catch(e) { showToast(friendlyError(e)); }
+}
 
+// העברה חד-פעמית של סיכומים שנשמרו בעבר בטעות בתוך "הערות"
+async function migrateLegacySummaries() {
+  for (const p of projects.concat(subProjects)) {
+    if (!p['_legacySummary']) continue;
+    try {
+      await notionAPI('PATCH', '/pages/' + p.id, { properties: {
+        'סיכום פרויקט': { rich_text: chunkText(p['סיכום פרויקט']) },
+        'הערות': { rich_text: [] }
+      } });
+      p['_legacySummary'] = false;
+    } catch(e) { console.warn('migrateLegacySummaries', e.message); }
+  }
 }
 
 
@@ -3419,11 +3528,11 @@ async function clearFollowupDate(projectId) {
     if (p) p['date:תאריך פולואפ:start'] = '';
     showToast('✓ תאריך פולואפ נמחק');
     openProject(projectId);
-  } catch(e) { showToast('שגיאה: ' + e.message); }
+  } catch(e) { showToast(friendlyError(e)); }
 }
 
 async function autoUpdateStatuses() {
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayLocal();
   const toUpdate = calItems().filter(p => {
     const shootDate = p['date:מועד צילום:start'];
     if (!shootDate) return false;
@@ -3461,7 +3570,7 @@ async function setAutoFollowups() {
     const diffDays = Math.floor((today - entryDate) / 86400000);
     if (diffDays >= 7) {
       // קבע תאריך פולואפ ל-היום
-      const todayStr = today.toISOString().split('T')[0];
+      const todayStr = localDateStr(today);
       try {
         await notionAPI('PATCH', '/pages/' + p.id, {
           properties: { 'תאריך פולואפ': { date: { start: todayStr } } }
@@ -3475,7 +3584,7 @@ async function setAutoFollowups() {
 async function checkAutoFollowups() {
   if (!projects.length) return;
   const today = new Date();
-  const todayStr = today.toISOString().split('T')[0];
+  const todayStr = localDateStr(today);
   const overdue = projects.filter(p => {
     if (p['סטטוס עסקי'] === 'לא נסגר' || p['סטטוס עסקי'] === 'נסגר') return false;
     const fu = p['date:תאריך פולואפ:start'];
