@@ -1004,7 +1004,7 @@ async function loadProjects() {
 }
 
 let subProjects = [];
-function findProj(id) { return findProj(id) || subProjects.find(x=>x.id===id); }
+function findProj(id) { return projects.find(x=>x.id===id) || subProjects.find(x=>x.id===id); }
 function kidsOf(p) { const n = normalizeId(p.id); return subProjects.filter(k => k['פרויקט אב'] === n); }
 function projOffer(p) { const k = kidsOf(p); return k.length ? k.reduce((a,c)=>a+projOffer(c),0) : (Number(p['סכום הצעה'])||0); }
 function projSuppliers(p) { return (Number(p['הכנסות ספקים'])||0) + kidsOf(p).reduce((a,c)=>a+projSuppliers(c),0); }
