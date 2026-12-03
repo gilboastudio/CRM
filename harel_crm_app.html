@@ -1006,6 +1006,7 @@ async function loadProjects() {
 let subProjects = [];
 function findProj(id) { return projects.find(x=>x.id===id) || subProjects.find(x=>x.id===id); }
 function kidsOf(p) { const n = normalizeId(p.id); return subProjects.filter(k => k['פרויקט אב'] === n); }
+function calItems() { return projects.filter(p => !kidsOf(p).length).concat(subProjects); }
 function projOffer(p) { const k = kidsOf(p); return k.length ? k.reduce((a,c)=>a+projOffer(c),0) : (Number(p['סכום הצעה'])||0); }
 function projSuppliers(p) { return (Number(p['הכנסות ספקים'])||0) + kidsOf(p).reduce((a,c)=>a+projSuppliers(c),0); }
 function projIncome(p) { return projOffer(p) + projSuppliers(p); }
@@ -1211,6 +1212,7 @@ function renderProjects() {
       <div class="card-row">
         <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
           <span class="card-title">${p['שם פרויקט']||'—'}</span>
+          ${kidsOf(p).length ? `<span style="font-size:10px;letter-spacing:1px;border:1px solid var(--border2);padding:1px 6px;color:var(--text2)">פרויקט אב · ${kidsOf(p).length} תתי-פרויקטים</span>` : ''}
           ${clientLabel ? `<span style="font-size:12px;color:var(--text2)">${clientLabel}</span>` : ''}
         </div>
         <div style="display:flex;align-items:baseline;gap:16px">
@@ -1226,7 +1228,10 @@ function renderProjects() {
         ${p['סקטור']?`<span class="badge badge-default">${p['סקטור']}${p['קטגוריה']?' — '+p['קטגוריה']:''}</span>`:''}
         ${isDue?`<span class="followup-alert">↑ פולואפ</span>`:''}
       </div>
-    </div>`;
+    </div>` + kidsOf(p).map(k => `<div onclick="openProject('${k.id}')" style="cursor:pointer;margin-right:24px;padding:8px 14px;border-right:2px solid var(--border2);border-bottom:1px solid var(--border2);display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+        <span style="font-size:13px">${k['שם פרויקט']||'—'}<span style="font-size:10px;color:${statusColor(k['סטטוס'])};margin-right:8px">${k['סטטוס']||''}</span></span>
+        <span style="font-size:12px;color:var(--text2)">${k['date:מועד צילום:start'] ? k['date:מועד צילום:start'].split('-').reverse().join('.') + '  |  ' : ''}${fmt(projIncome(k))}</span>
+      </div>`).join('');
   }
 
   function sectionHeader(title, count) {
@@ -1354,7 +1359,7 @@ async function loadSummaries() {
   try {
     // Load from projects DB — no separate DB needed
     if (!projects.length) await loadProjects();
-    summaries = projects.filter(p => p['date:מועד צילום:start']).map(p => {
+    summaries = calItems().filter(p => p['date:מועד צילום:start']).map(p => {
       // Parse summary JSON from סיכום פרויקט field
       let sumData = {};
       try { sumData = JSON.parse(p['סיכום פרויקט'] || '{}'); } catch(e) {}
@@ -1446,7 +1451,7 @@ function renderCalendar() {
 
   // Get projects this month
   const monthStr = `${state.year}-${String(state.month+1).padStart(2,'0')}`;
-  const monthProjects = projects.filter(p => (p['date:מועד צילום:start']||'').startsWith(monthStr));
+  const monthProjects = calItems().filter(p => (p['date:מועד צילום:start']||'').startsWith(monthStr));
 
   let html = `
     <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;margin-bottom:16px">
@@ -1509,7 +1514,7 @@ function renderCalendar() {
   const nextMonth = state.month === 11 ? 0 : state.month + 1;
   const nextYear = state.month === 11 ? state.year + 1 : state.year;
   const nextMonthStr = `${nextYear}-${String(nextMonth+1).padStart(2,'0')}`;
-  const twoMonthProjects = projects.filter(p => {
+  const twoMonthProjects = calItems().filter(p => {
     const d = p['date:מועד צילום:start']||'';
     return d.startsWith(monthStr) || d.startsWith(nextMonthStr);
   }).sort((a,b)=>(a['date:מועד צילום:start']||'').localeCompare(b['date:מועד צילום:start']||''));
@@ -1853,6 +1858,7 @@ async function openProject(id) {
           <button class="icon-btn btn-ghost" onclick="closeModal()" style="color:var(--text)">✕</button>
         </div>
         <div class="modal-body">
+          ${subProjectsSection(p, id)}
           <div class="detail-grid">
             <div class="detail-item">
               <div class="label">סטטוס תפעולי</div>
@@ -2052,7 +2058,6 @@ async function openProject(id) {
             </div>
           </div>`).join('')}
         <button class="btn btn-primary" style="width:100%;margin-bottom:16px" onclick="saveProjectSummary('${id}','${p['שם פרויקט']||''}','${p['לקוח-שם']||''}','${p['date:מועד צילום:start']||''}',${JSON.stringify(smSummaryId)})">שמור סיכום</button>
-        ${subProjectsSection(p, id)}
         <div class="modal-footer">
           <button class="btn" style="color:var(--red);border-color:var(--red)" onclick="deleteProject('${id}')">מחק</button>
           <button class="btn btn-primary" onclick="closeModal()">סגור</button>
@@ -2580,26 +2585,109 @@ function checkPassword() {
   }
 }
 
+function subDraftRowHtml(pid, name, offer) {
+  const st = 'padding:7px 9px;border:1px solid var(--border2);font-size:13px;font-family:inherit;background:var(--surface);color:var(--text);min-width:0';
+  return `<div class="sub-draft" style="display:grid;grid-template-columns:2fr 1fr 1.2fr auto;gap:6px;margin-bottom:6px">
+    <input class="sd-name" placeholder="שם תת-פרויקט" value="${(name||'').replace(/"/g,'&quot;')}" onkeydown="if(event.key==='Enter'){event.preventDefault();this.closest('.sub-draft').querySelector('.sd-offer').focus()}" style="${st}">
+    <input class="sd-offer" type="number" placeholder="סכום הצעה" value="${offer||''}" onkeydown="if(event.key==='Enter'){event.preventDefault();addSubDraft('${pid}')}" style="${st}">
+    <input class="sd-date" type="date" title="מועד צילום" style="${st}">
+    <button class="btn btn-sm" title="הסר" onclick="this.closest('.sub-draft').remove()" style="padding:3px 9px">✕</button></div>`;
+}
+function addSubDraft(pid, name, offer) {
+  const c = document.getElementById('sub-drafts-' + pid); if (!c) return;
+  const p = findProj(pid);
+  const used = (p ? kidsOf(p).length : 0) + c.querySelectorAll('.sub-draft').length;
+  if (used >= 10) { showToast('מקסימום 10 תתי-פרויקטים'); return; }
+  c.insertAdjacentHTML('beforeend', subDraftRowHtml(pid, name, offer));
+  document.getElementById('sub-save-' + pid)?.style.setProperty('display','inline-block');
+  const rows = c.querySelectorAll('.sub-draft'); rows[rows.length-1].querySelector('.sd-name').focus();
+}
+function startParentConversion(id) {
+  const p = findProj(id); if (!p) return;
+  document.getElementById('sub-convert-' + id).style.display = 'none';
+  document.getElementById('sub-draft-wrap-' + id).style.display = 'block';
+  addSubDraft(id, (p['שם פרויקט']||'') + ' — 1', p['סכום הצעה'] || '');
+}
+function cancelParentConversion(id) {
+  document.getElementById('sub-drafts-' + id).innerHTML = '';
+  document.getElementById('sub-draft-wrap-' + id).style.display = 'none';
+  const c = document.getElementById('sub-convert-' + id); if (c) c.style.display = 'flex';
+}
 function subProjectsSection(p, id) {
+  const box = 'border:1px solid var(--border2);padding:12px 14px;margin-bottom:16px';
   const parentNid = p['פרויקט אב'];
   if (parentNid) {
     const par = projects.find(x => normalizeId(x.id) === parentNid);
-    return `<div style="border-top:1px solid var(--border2);padding:14px 0;margin-bottom:12px"><div class="label">תת-פרויקט של</div>
-      <div style="font-size:13px;margin-top:4px;cursor:pointer;text-decoration:underline" onclick="openProject('${par ? par.id : ''}')">${par ? (par['שם פרויקט']||'—') : '—'}</div></div>`;
+    const sibs = par ? kidsOf(par) : [];
+    return `<div style="${box};display:flex;justify-content:space-between;align-items:center;gap:12px">
+      <div><div class="label">תת-פרויקט של</div>
+        <div style="font-size:14px;font-weight:500;margin-top:3px">${par ? (par['שם פרויקט']||'—') : '—'}</div>
+        ${sibs.length ? `<div style="font-size:11px;color:var(--text3);margin-top:2px">${sibs.length} תתי-פרויקטים · סה״כ פרויקט אב ${fmt(projIncome(par))}</div>` : ''}</div>
+      ${par ? `<button class="btn btn-sm" onclick="openProject('${par.id}')">‹ חזרה לפרויקט אב</button>` : ''}
+    </div>`;
   }
   const kids = kidsOf(p);
+  const cols = 'grid-template-columns:2fr 1.3fr 1fr 1fr';
+  const draftArea = `<div id="sub-draft-wrap-${id}" style="display:${kids.length?'block':'none'};margin-top:${kids.length?'10px':'0'}">
+      <div id="sub-drafts-${id}"></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
+        <button class="btn btn-sm" onclick="addSubDraft('${id}')" ${kids.length>=10?'disabled':''} style="font-size:16px;line-height:1;padding:4px 14px">+</button>
+        <button class="btn btn-primary btn-sm" id="sub-save-${id}" onclick="saveSubDrafts('${id}')" style="display:none">שמור תתי-פרויקטים</button>
+        ${kids.length ? '' : `<button class="btn btn-sm" onclick="cancelParentConversion('${id}')">ביטול</button>`}
+      </div></div>`;
   if (!kids.length) {
-    return `<div style="border-top:1px solid var(--border2);padding:14px 0;margin-bottom:12px">
-      <button class="btn" onclick="convertToParent('${id}')">הפוך לפרויקט אב (תתי-פרויקטים)</button></div>`;
+    return `<div style="${box}">
+      <div id="sub-convert-${id}" style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+        <div style="font-size:12px;color:var(--text2);line-height:1.6">פרויקט עם כמה חלקים נפרדים (עד 10)?<br>הפיצול הופך אותו לפרויקט אב. סכום ההצעה הנוכחי יעבור לתת-פרויקט הראשון.</div>
+        <button class="btn btn-sm" onclick="startParentConversion('${id}')">פצל לתתי-פרויקטים</button></div>
+      ${draftArea}</div>`;
   }
-  return `<div style="border-top:1px solid var(--border2);padding:14px 0;margin-bottom:12px">
-    <div class="label" style="margin-bottom:8px">תתי-פרויקטים (${kids.length}/10)</div>
-    ${kids.map(k => `<div style="display:flex;justify-content:space-between;align-items:center;padding:7px 0;border-bottom:1px solid var(--border2);cursor:pointer" onclick="openProject('${k.id}')">
-      <span style="font-size:13px">${k['שם פרויקט']||'—'}<span style="font-size:11px;color:var(--text3);margin-right:8px">${k['סטטוס']||''}</span></span>
-      <span style="font-size:13px;font-weight:500">${fmt(projIncome(k))}</span></div>`).join('')}
-    <div style="display:flex;justify-content:space-between;padding:9px 0;font-size:13px;font-weight:600"><span>סה״כ פרויקט אב</span><span>${fmt(projIncome(p))}</span></div>
-    ${kids.length < 10 ? `<button class="btn" onclick="addSubProject('${id}')">+ תת-פרויקט</button>` : '<div style="font-size:11px;color:var(--text3)">הגעת למקסימום 10 תתי-פרויקטים</div>'}
+  const direct = Number(p['הכנסות ספקים'])||0;
+  return `<div style="${box}">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">
+      <div class="label">פרויקט אב · תתי-פרויקטים (${kids.length}/10)</div>
+      <div style="font-size:11px;color:var(--text3)">לחיצה על שורה פותחת את תת-הפרויקט</div></div>
+    <div style="display:grid;${cols};gap:8px;font-size:10px;color:var(--text3);padding:4px 0;border-bottom:1px solid var(--border2)"><span>שם</span><span>סטטוס</span><span>הצעה</span><span>סה״כ</span></div>
+    ${kids.map(k => `<div onclick="openProject('${k.id}')" style="display:grid;${cols};gap:8px;font-size:13px;padding:8px 0;border-bottom:1px solid var(--border2);cursor:pointer;align-items:center">
+      <span>${k['שם פרויקט']||'—'}${k['date:מועד צילום:start'] ? `<span style="font-size:10px;color:var(--text3);margin-right:6px">${k['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}</span><span style="font-size:11px;color:${statusColor(k['סטטוס'])}">${k['סטטוס']||'—'}</span><span>${fmt(projOffer(k))}</span><span>${fmt(projIncome(k))}</span></div>`).join('')}
+    ${direct ? `<div style="display:grid;${cols};gap:8px;font-size:12px;padding:8px 0;border-bottom:1px solid var(--border2);color:var(--text2)"><span>מכירות ספקים ישירות על הפרויקט האב</span><span></span><span></span><span>${fmt(direct)}</span></div>` : ''}
+    <div style="display:grid;${cols};gap:8px;font-size:13px;font-weight:600;padding:10px 0"><span>סה״כ פרויקט אב</span><span></span><span>${fmt(projOffer(p))}</span><span>${fmt(projIncome(p))}</span></div>
+    ${draftArea}
   </div>`;
+}
+
+async function saveSubDrafts(id) {
+  const p = findProj(id); if (!p) return;
+  const rows = [...document.querySelectorAll('#sub-drafts-' + id + ' .sub-draft')]
+    .map(r => ({ name: r.querySelector('.sd-name').value.trim(), offer: r.querySelector('.sd-offer').value, date: r.querySelector('.sd-date').value }))
+    .filter(r => r.name);
+  if (!rows.length) { showToast('הזן שם לתת-פרויקט'); return; }
+  if (kidsOf(p).length + rows.length > 10) { showToast('מקסימום 10 תתי-פרויקטים'); return; }
+  const first = !kidsOf(p).length;
+  try {
+    await ensureParentProp();
+    showToast('שומר תתי-פרויקטים...');
+    for (const r of rows) {
+      const props = {
+        'שם פרויקט': { title: [{ text: { content: r.name } }] },
+        'פרויקט אב': { rich_text: [{ text: { content: normalizeId(id) } }] },
+        'סטטוס עסקי': { select: { name: p['סטטוס עסקי'] || 'בתהליך' } },
+        'תאריך הזנה': { date: { start: new Date().toISOString().split('T')[0] } }
+      };
+      if (p['סטטוס']) props['סטטוס'] = { status: { name: p['סטטוס'] } };
+      if (Array.isArray(p['לקוח']) && p['לקוח'].length) props['לקוח'] = { relation: p['לקוח'].map(x => ({ id: x })) };
+      if (r.offer !== '') props['סכום הצעה'] = { number: Number(r.offer) };
+      if (r.date) props['מועד צילום'] = { date: { start: r.date } };
+      await notionAPI('POST', '/pages', { parent: { database_id: DB_PROJECTS }, properties: props });
+    }
+    // האב הוא מכל כאן — הסכום עובר לתתי-הפרויקטים
+    if (first && p['סכום הצעה']) {
+      await notionAPI('PATCH', '/pages/' + id, { properties: { 'סכום הצעה': { number: null } } });
+    }
+    showToast('✓ ' + rows.length + ' תתי-פרויקטים נשמרו');
+    await loadProjects();
+    openProject(id);
+  } catch(e) { showToast('שגיאה: ' + e.message); }
 }
 
 let _parentPropReady = false;
@@ -2610,41 +2698,15 @@ async function ensureParentProp() {
   _parentPropReady = true;
 }
 
-async function convertToParent(id) {
-  const p = findProj(id); if (!p) return;
-  if (!confirm('להפוך את "' + (p['שם פרויקט']||'') + '" לפרויקט אב?\nהסכום יחושב מסך תתי-הפרויקטים.')) return;
-  await addSubProject(id, true);
-}
-
-async function addSubProject(id, first) {
-  const p = findProj(id); if (!p) return;
-  if (kidsOf(p).length >= 10) { showToast('מקסימום 10 תתי-פרויקטים'); return; }
-  const name = prompt('שם תת-פרויקט:', first ? (p['שם פרויקט']||'') + ' — 1' : '');
-  if (!name || !name.trim()) return;
-  try {
-    await ensureParentProp();
-    const props = {
-      'שם פרויקט': { title: [{ text: { content: name.trim() } }] },
-      'פרויקט אב': { rich_text: [{ text: { content: normalizeId(id) } }] },
-      'סטטוס עסקי': { select: { name: p['סטטוס עסקי'] || 'בתהליך' } },
-      'תאריך הזנה': { date: { start: new Date().toISOString().split('T')[0] } }
-    };
-    if (p['סטטוס']) props['סטטוס'] = { status: { name: p['סטטוס'] === 'לא נסגר' ? 'בוטל' : p['סטטוס'] } };
-    if (Array.isArray(p['לקוח']) && p['לקוח'].length) props['לקוח'] = { relation: p['לקוח'].map(x => ({ id: x })) };
-    if (first && p['סכום הצעה']) props['סכום הצעה'] = { number: Number(p['סכום הצעה']) };
-    await notionAPI('POST', '/pages', { parent: { database_id: DB_PROJECTS }, properties: props });
-    showToast('✓ תת-פרויקט נוצר');
-    await loadProjects();
-    openProject(id);
-  } catch(e) { showToast('שגיאה: ' + e.message); }
-}
-
 function deleteProject(id) {
-  if (!confirm('למחוק את הפרויקט?')) return;
+  const p0 = findProj(id);
+  const nk = p0 ? kidsOf(p0).length : 0;
+  if (!confirm(nk ? 'למחוק את פרויקט האב ואת ' + nk + ' תתי-הפרויקטים שלו?' : 'למחוק את הפרויקט?')) return;
   const p = findProj(id);
   const ids = [id].concat(p ? kidsOf(p).map(k=>k.id) : []);
+  const parentP = p && p['פרויקט אב'] ? projects.find(x => normalizeId(x.id) === p['פרויקט אב']) : null;
   Promise.all(ids.map(x => notionAPI('PATCH', '/pages/' + x, { archived: true })))
-    .then(() => { showToast('✓ פרויקט נמחק'); closeModal(); loadProjects(); })
+    .then(async () => { showToast('✓ פרויקט נמחק'); closeModal(); await loadProjects(); if (parentP) openProject(parentP.id); })
     .catch(e => showToast('שגיאה: ' + e.message));
 }
 
@@ -3362,7 +3424,7 @@ async function clearFollowupDate(projectId) {
 
 async function autoUpdateStatuses() {
   const today = new Date().toISOString().split('T')[0];
-  const toUpdate = projects.filter(p => {
+  const toUpdate = calItems().filter(p => {
     const shootDate = p['date:מועד צילום:start'];
     if (!shootDate) return false;
     if (shootDate >= today) return false;
