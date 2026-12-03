@@ -1872,7 +1872,7 @@ async function openProject(id) {
     <div class="modal-overlay" onclick="if(event.target===this)closeModal()">
       <div class="modal">
         <div class="modal-header">
-          <input id="proj-name-${id}" class="modal-title" value="${(p['שם פרויקט']||'').replace(/"/g,'&quot;')}" placeholder="שם פרויקט" onchange="updateProjectName('${id}',this.value)" style="flex:1;min-width:0;background:transparent;border:none;border-bottom:1px dashed var(--border2);outline:none;font-family:inherit;padding:2px 0;text-transform:none">
+          <input id="proj-name-${id}" class="modal-title" value="${esc(p['שם פרויקט']||'')}" placeholder="שם פרויקט" onchange="clearTimeout(window._nmT);updateProjectName('${id}',this.value)" oninput="clearTimeout(window._nmT);const _v=this.value;window._nmT=setTimeout(()=>updateProjectName('${id}',_v),1200)" onkeydown="if(event.key==='Enter'){this.blur()}" style="flex:1;min-width:0;background:transparent;border:none;border-bottom:1px dashed var(--border2);outline:none;font-family:inherit;padding:2px 0;text-transform:none">
           <button class="icon-btn btn-ghost" onclick="closeModal()" style="color:var(--text)">✕</button>
         </div>
         <div class="modal-body">
@@ -2666,7 +2666,7 @@ function subProjectsSection(p, id) {
     </div>`;
   }
   const kids = kidsOf(p);
-  const cols = 'grid-template-columns:2fr 1.3fr 1fr 1fr';
+  const cols = 'grid-template-columns:2fr 1.3fr 1fr 1fr 28px';
   const draftArea = `<div id="sub-draft-wrap-${id}" style="display:${kids.length?'block':'none'};margin-top:${kids.length?'10px':'0'}">
       <div id="sub-drafts-${id}"></div>
       <div style="display:flex;gap:8px;align-items:center;margin-top:6px">
@@ -2686,11 +2686,11 @@ function subProjectsSection(p, id) {
     <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px">
       <div class="label">פרויקט אב · תתי-פרויקטים (${kids.length}/10)</div>
       <div style="font-size:11px;color:var(--text3)">לחיצה על שורה פותחת את תת-הפרויקט</div></div>
-    <div style="display:grid;${cols};gap:8px;font-size:10px;color:var(--text3);padding:4px 0;border-bottom:1px solid var(--border2)"><span>שם</span><span>סטטוס</span><span>הצעה</span><span>סה״כ</span></div>
+    <div style="display:grid;${cols};gap:8px;font-size:10px;color:var(--text3);padding:4px 0;border-bottom:1px solid var(--border2)"><span>שם</span><span>סטטוס</span><span>הצעה</span><span>סה״כ</span><span></span></div>
     ${kids.map(k => `<div onclick="openProject('${k.id}')" style="display:grid;${cols};gap:8px;font-size:13px;padding:8px 0;border-bottom:1px solid var(--border2);cursor:pointer;align-items:center">
-      <span>${esc(k['שם פרויקט']||'—')}${k['date:מועד צילום:start'] ? `<span style="font-size:10px;color:var(--text3);margin-right:6px">${k['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}</span><span style="font-size:11px;color:${statusColor(k['סטטוס'])}">${k['סטטוס']||'—'}</span><span>${fmt(projOffer(k))}</span><span>${fmt(projIncome(k))}</span></div>`).join('')}
-    ${direct ? `<div style="display:grid;${cols};gap:8px;font-size:12px;padding:8px 0;border-bottom:1px solid var(--border2);color:var(--text2)"><span>מכירות ספקים ישירות על הפרויקט האב</span><span></span><span></span><span>${fmt(direct)}</span></div>` : ''}
-    <div style="display:grid;${cols};gap:8px;font-size:13px;font-weight:600;padding:10px 0"><span>סה״כ פרויקט אב</span><span></span><span>${fmt(projOffer(p))}</span><span>${fmt(projIncome(p))}</span></div>
+      <span>${esc(k['שם פרויקט']||'—')}${k['date:מועד צילום:start'] ? `<span style="font-size:10px;color:var(--text3);margin-right:6px">${k['date:מועד צילום:start'].split('-').reverse().join('.')}</span>` : ''}</span><span style="font-size:11px;color:${statusColor(k['סטטוס'])}">${k['סטטוס']||'—'}</span><span>${fmt(projOffer(k))}</span><span>${fmt(projIncome(k))}</span><button class="icon-btn" title="מחק תת-פרויקט" onclick="event.stopPropagation();deleteSubProject('${k.id}')" style="color:var(--text3);font-size:15px;padding:0">🗑</button></div>`).join('')}
+    ${direct ? `<div style="display:grid;${cols};gap:8px;font-size:12px;padding:8px 0;border-bottom:1px solid var(--border2);color:var(--text2)"><span>מכירות ספקים ישירות על הפרויקט האב</span><span></span><span></span><span>${fmt(direct)}</span><span></span></div>` : ''}
+    <div style="display:grid;${cols};gap:8px;font-size:13px;font-weight:600;padding:10px 0"><span>סה״כ פרויקט אב</span><span></span><span>${fmt(projOffer(p))}</span><span>${fmt(projIncome(p))}</span><span></span></div>
     ${draftArea}
   </div>`;
 }
@@ -2746,6 +2746,16 @@ function deleteProject(id) {
   const parentP = p && p['פרויקט אב'] ? projects.find(x => normalizeId(x.id) === p['פרויקט אב']) : null;
   Promise.all(ids.map(x => notionAPI('PATCH', '/pages/' + x, { archived: true })))
     .then(async () => { showToast('✓ פרויקט נמחק'); closeModal(); await loadProjects(); if (parentP) openProject(parentP.id); })
+    .catch(e => showToast(friendlyError(e)));
+}
+
+function deleteSubProject(id) {
+  const k = findProj(id); if (!k) return;
+  const par = projects.find(x => normalizeId(x.id) === k['פרויקט אב']);
+  const left = par ? kidsOf(par).length - 1 : 0;
+  if (!confirm('למחוק את תת-הפרויקט "' + (k['שם פרויקט']||'') + '"?' + (left === 0 ? '\nזה תת-הפרויקט האחרון, והפרויקט האב יחזור להיות פרויקט רגיל.' : ''))) return;
+  notionAPI('PATCH', '/pages/' + id, { archived: true })
+    .then(async () => { showToast('✓ תת-פרויקט נמחק'); await loadProjects(); if (par) openProject(par.id); })
     .catch(e => showToast(friendlyError(e)));
 }
 
@@ -3358,7 +3368,7 @@ async function updateProjectName(id, value) {
     await notionAPI('PATCH', '/pages/' + id, { properties: { 'שם פרויקט': { title: [{ text: { content: name } }] } } });
     if (p) p['שם פרויקט'] = name;
     renderProjects();
-    showToast('✓ שם עודכן');
+    showToast('✓ שם עודכן: ' + name);
   } catch(e) { showToast(friendlyError(e)); }
 }
 
