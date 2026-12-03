@@ -1206,6 +1206,14 @@ function renderStats() {
     <div class="stat-card"><div class="stat-label">פולואפים דחופים</div><div class="stat-value" style="${fu>0?'color:var(--red)':''}">${fu}</div></div>`;
 }
 
+const expandedParents = new Set();
+function toggleKids(id, ev) {
+  if (ev) ev.stopPropagation();
+  const open = !expandedParents.has(id);
+  open ? expandedParents.add(id) : expandedParents.delete(id);
+  const box = document.getElementById('kids-' + id); if (box) box.style.display = open ? '' : 'none';
+  const arr = document.getElementById('kids-arrow-' + id); if (arr) arr.textContent = open ? '▾' : '▸';
+}
 function renderProjects() {
   const sf = document.getElementById('fs')?.value||'';
   const bf = document.getElementById('fb')?.value||'';
@@ -1233,7 +1241,7 @@ function renderProjects() {
       <div class="card-row">
         <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap">
           <span class="card-title">${esc(p['שם פרויקט']||'—')}</span>
-          ${kidsOf(p).length ? `<span style="font-size:10px;letter-spacing:1px;border:1px solid var(--border2);padding:1px 6px;color:var(--text2)">פרויקט אב · ${kidsOf(p).length} תתי-פרויקטים</span>` : ''}
+          ${kidsOf(p).length ? `<span class="kids-toggle" onclick="toggleKids('${p.id}',event)" title="הצג / הסתר תתי-פרויקטים" style="font-size:10px;letter-spacing:1px;border:1px solid var(--border2);padding:1px 6px;color:var(--text2);cursor:pointer;user-select:none"><span id="kids-arrow-${p.id}">${expandedParents.has(p.id)?'▾':'▸'}</span> פרויקט אב · ${kidsOf(p).length} תתי-פרויקטים</span>` : ''}
           ${clientLabel ? `<span style="font-size:12px;color:var(--text2)">${esc(clientLabel)}</span>` : ''}
         </div>
         <div style="display:flex;align-items:baseline;gap:16px">
@@ -1249,10 +1257,10 @@ function renderProjects() {
         ${p['סקטור']?`<span class="badge badge-default">${p['סקטור']}${p['קטגוריה']?' — '+p['קטגוריה']:''}</span>`:''}
         ${isDue?`<span class="followup-alert">↑ פולואפ</span>`:''}
       </div>
-    </div>` + kidsOf(p).map(k => `<div onclick="openProject('${k.id}')" style="cursor:pointer;margin-right:24px;padding:8px 14px;border-right:2px solid var(--border2);border-bottom:1px solid var(--border2);display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+    </div>` + (kidsOf(p).length ? `<div id="kids-${p.id}" style="display:${expandedParents.has(p.id)?'':'none'}">` : '') + kidsOf(p).map(k => `<div onclick="openProject('${k.id}')" style="cursor:pointer;margin-right:24px;padding:8px 14px;border-right:2px solid var(--border2);border-bottom:1px solid var(--border2);display:flex;justify-content:space-between;align-items:baseline;gap:12px">
         <span style="font-size:13px">${esc(k['שם פרויקט']||'—')}<span style="font-size:10px;color:${statusColor(k['סטטוס'])};margin-right:8px">${k['סטטוס']||''}</span></span>
         <span style="font-size:12px;color:var(--text2)">${k['date:מועד צילום:start'] ? k['date:מועד צילום:start'].split('-').reverse().join('.') + '  |  ' : ''}${fmt(projIncome(k))}</span>
-      </div>`).join('');
+      </div>`).join('') + (kidsOf(p).length ? '</div>' : '');
   }
 
   function sectionHeader(title, count) {
